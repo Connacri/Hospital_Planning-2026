@@ -114,10 +114,61 @@ export default function App() {
   const [snapshot, setSnapshot] = useState(() => objectBoxStore.getSnapshot());
 
   useEffect(() => {
+    let disposed = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let syncInFlight = false;
+    let syncAgain = false;
+
+    const syncLatestSnapshot = async () => {
+      if (disposed) return;
+      if (syncInFlight) {
+        syncAgain = true;
+        return;
+      }
+
+      syncInFlight = true;
+      try {
+        const result = await syncActiveMonthToSupabase(objectBoxStore.getSnapshot());
+        if (result.configured && !result.success) {
+          console.warn('[Supabase Auto Sync]', result.message);
+        }
+      } catch (error) {
+        console.warn('[Supabase Auto Sync]', error);
+      } finally {
+        syncInFlight = false;
+        if (syncAgain && !disposed) {
+          syncAgain = false;
+          void syncLatestSnapshot();
+        }
+      }
+    };
+
+    const scheduleSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void syncLatestSnapshot();
+      }, 180);
+    };
+
     const unsubscribe = objectBoxStore.subscribe(() => {
       setSnapshot({ ...objectBoxStore.getSnapshot() });
+      scheduleSync();
     });
-    return unsubscribe;
+
+    // Rattrape les éventuelles modifications locales faites hors connexion
+    // depuis la dernière session, dès l'ouverture de l'application.
+    void syncLatestSnapshot();
+
+    const handleOnline = () => void syncLatestSnapshot();
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      disposed = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener('online', handleOnline);
+      unsubscribe();
+    };
   }, []);
 
   // Update HTML lang & dir attributes when locale changes
