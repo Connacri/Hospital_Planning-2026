@@ -20,7 +20,7 @@ DisableProgramGroupPage=yes
 LicenseFile=LICENSE.txt
 OutputDir=Output
 OutputBaseFilename=EH_AinElTurck_Plannings_Setup_v1.0.0
-SetupIconFile=public/icon.ico
+; SetupIconFile removed: public/icon.ico exceeds Inno Setup's resource update size limit.
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -37,21 +37,20 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; 1. Exécutable natif autonome Windows (Compilé en AnyCPU sans DLL tierces)
+; 1. Exécutable natif Windows
 Source: "bin\EH_AinElTurck_Plannings.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
-; Cryptographic runtime for the offline Ed25519 verifier
+; Runtime cryptographique Ed25519
 Source: "bin\BouncyCastle.Cryptography.dll"; DestDir: "{app}"; Flags: ignoreversion
-; 2. Lanceur de secours .cmd en cas de besoin administrateur
+; Lanceur de secours
 Source: "windows\Lancer_EH_Plannings.cmd"; DestDir: "{app}"; Flags: ignoreversion
-; 3. Distribution web compilée (React / Vite / Tailwind)
+; Distribution web compilée
 Source: "dist\*"; DestDir: "{app}\resources\app\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
-; 4. Icône et images d'application
+; Icônes et images d'application
 Source: "public\*"; DestDir: "{app}\resources\app\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\resources\app\public\icon.ico"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; IconFilename: "{app}\resources\app\public\icon.ico"
-
 
 [Code]
 function HasDotNet461OrNewer: Boolean;
