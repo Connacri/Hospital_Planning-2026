@@ -1,7 +1,6 @@
 /**
- * Helper de synchronisation automatique avec Supabase (PostgreSQL)
- * Établissement Hospitalier d'Aïn El Türck - Dr. Medjber Tami
- * Permet la sauvegarde transparente de tout mois ouvert en local et sur le Cloud Supabase.
+ * Synchronisation immédiate du snapshot ObjectBox vers Supabase.
+ * Un snapshot stable par mois évite de créer une archive à chaque frappe.
  */
 
 import { ObjectBoxDatabaseSnapshot } from '../db/objectboxEngine';
@@ -30,27 +29,34 @@ export function getSupabaseConfig(): SupabaseConfig {
     const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (!parsed.url && envUrl) parsed.url = envUrl;
-      if (!parsed.anonKey && envAnon) parsed.anonKey = envAnon;
-      return parsed;
+      return {
+        url: parsed.url || envUrl,
+        anonKey: parsed.anonKey || envAnon,
+        tableNameConfig: parsed.tableNameConfig || 'hospital_config',
+        tableNameStaff: parsed.tableNameStaff || 'staff_members',
+        tableNameSnapshots: parsed.tableNameSnapshots || 'objectbox_sync_snapshots',
+        autoSync: true,
+        lastSyncedAt: parsed.lastSyncedAt || null,
+      };
     }
   } catch {
-    // ignore
+    // Configuration locale invalide : utiliser les valeurs par défaut.
   }
+
   return {
     url: envUrl,
     anonKey: envAnon,
     tableNameConfig: 'hospital_config',
     tableNameStaff: 'staff_members',
     tableNameSnapshots: 'objectbox_sync_snapshots',
-    autoSync: false,
+    autoSync: true,
     lastSyncedAt: null,
   };
 }
 
 export function isSupabaseConfigured(): boolean {
   const cfg = getSupabaseConfig();
-  return Boolean(cfg.url && cfg.url.trim() && cfg.anonKey && cfg.anonKey.trim());
+  return Boolean(cfg.url?.trim() && cfg.anonKey?.trim());
 }
 
 export function isSecretSupabaseKey(apiKey: string): boolean {
@@ -62,69 +68,96 @@ export function buildSupabaseHeaders(
   extra?: Record<string, string>
 ): Record<string, string> {
   const key = apiKey.trim();
-  const headers: Record<string, string> = {
-    apikey: key,
-    ...(extra || {}),
-  };
-  // Only legacy JWT anon keys (eyJ...) should be passed as Authorization Bearer tokens.
-  // New publishable keys (sb_publishable_...) are not JWTs and cause HTTP 401 in Authorization.
+  const headers: Record<string, string> = { apikey: key, ...(extra || {}) };
   if (key.startsWith('eyJ') && key.split('.').length === 3) {
     headers.Authorization = `Bearer ${key}`;
   }
   return headers;
 }
 
+function stableMonthUuid(monthName: string): string {
+  const hash32 = (value: string, seed: number): string => {
+    let hash = seed >>> 0;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  };
+  const hex = [
+    hash32(monthName, 2166136261),
+    hash32(monthName, 2246822519),
+    hash32(monthName, 3266489917),
+    hash32(monthName, 668265263),
+  ].join('').split('');
+  hex[12] = '5';
+  hex[16] = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const value = hex.join('');
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
+
+async function postUpsert(
+  baseUrl: string,
+  tableName: string,
+  rows: Record<string, unknown> | Record<string, unknown>[],
+  apiKey: string,
+  conflictColumn: string
+): Promise<void> {
+  const url = `${baseUrl}/rest/v1/${encodeURIComponent(tableName)}?on_conflict=${encodeURIComponent(conflictColumn)}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: buildSupabaseHeaders(apiKey, {
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal',
+    }),
+    body: JSON.stringify(rows),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Supabase ${tableName}: HTTP ${response.status} ${detail}`.trim());
+  }
+}
+
+let syncQueue: Promise<unknown> = Promise.resolve();
+
 /**
- * Sauvegarde le snapshot complet du mois actif dans Supabase si la configuration existe.
- * Ne bloque jamais l'application en cas d'échec réseau ou configuration manquante.
+ * Pousse le snapshot complet : archive mensuelle upsertée, configuration singleton
+ * et personnel. Les écritures sont vérifiées ; aucun faux succès n'est retourné.
  */
-export async function syncActiveMonthToSupabase(
+export function syncActiveMonthToSupabase(
   snapshot: ObjectBoxDatabaseSnapshot
 ): Promise<{ success: boolean; message: string; configured: boolean }> {
   const cfg = getSupabaseConfig();
-  if (!cfg.url || !cfg.anonKey) {
-    return {
-      success: true,
+  if (!cfg.url?.trim() || !cfg.anonKey?.trim()) {
+    return Promise.resolve({
+      success: false,
       configured: false,
-      message: 'Sauvegardé localement (IndexedDB/LocalStorage). Configurez Supabase pour la synchronisation Cloud.',
-    };
+      message: 'Supabase non configuré : les modifications restent sauvegardées localement.',
+    });
   }
 
-  const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
-  const headers = buildSupabaseHeaders(cfg.anonKey, {
-    'Content-Type': 'application/json',
-    Prefer: 'resolution=merge-duplicates',
-  });
+  const run = async () => {
+    const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
+    const now = new Date().toISOString();
+    const monthName = snapshot.config.guardMonthName || 'Mois Hospitalier';
 
-  const monthName = snapshot.config.guardMonthName || 'Mois Hospitalier';
-
-  try {
-    // 1. Envoyer le snapshot dans la table d'archives/snapshots
-    const snapPayload = {
+    const snapshotPayload = {
+      id: stableMonthUuid(monthName),
+      month_name: monthName,
       snapshot_data: snapshot,
       version: snapshot.version || 7,
-      month_name: monthName,
       staff_count: snapshot.staffBox?.length || 0,
-      updated_at: new Date().toISOString(),
+      updated_at: now,
     };
 
-    const snapRes = await fetch(
-      `${cleanUrl}/rest/v1/${cfg.tableNameSnapshots || 'objectbox_sync_snapshots'}`,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(snapPayload),
-      }
-    );
-
-    // 2. Mettre à jour la configuration courante singleton
     const configPayload = {
       id: 1,
       republic_header: snapshot.config.republicHeader,
       ministry_header: snapshot.config.ministryHeader,
       hospital_header: snapshot.config.hospitalHeader,
       unit_title: snapshot.config.unitTitle,
-      guard_month_name: snapshot.config.guardMonthName || 'Octobre 2026',
+      guard_month_name: monthName,
       guard_month_offset_days: snapshot.config.guardMonthOffsetDays || 0,
       is_modificatif: !!snapshot.config.isModificatif,
       city_date_portrait: snapshot.config.cityDatePortrait,
@@ -132,37 +165,70 @@ export async function syncActiveMonthToSupabase(
       signatures_portrait: snapshot.config.signaturesPortrait,
       signatures_landscape: snapshot.config.signaturesLandscape,
       legend_items: snapshot.config.legendItems,
-      leave_types: snapshot.config.leaveTypes,
+      leave_types: snapshot.config.leaveTypes || [],
       days_columns: snapshot.config.daysColumns,
       modificatif_overrides: snapshot.config.modificatifOverrides || {},
-      updated_at: new Date().toISOString(),
+      table_notes: snapshot.config.tableNotes || {},
+      document_notes: snapshot.config.documentNotes || [],
+      column_widths: snapshot.config.columnWidths || {},
+      metadata: snapshot.config,
+      updated_at: now,
     };
 
-    await fetch(`${cleanUrl}/rest/v1/${cfg.tableNameConfig || 'hospital_config'}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(configPayload),
-    });
+    const staffRows = (snapshot.staffBox || []).map((staff) => ({
+      id: staff.id,
+      full_name: staff.fullName,
+      category: staff.category,
+      role_portrait: staff.rolePortrait,
+      grade_landscape: staff.gradeLandscape,
+      obs_portrait: staff.obsPortrait || '',
+      horaire_block: staff.horaireBlock,
+      team_group: staff.teamGroup || '',
+      portrait_order: staff.portraitOrder,
+      landscape_order: staff.landscapeOrder,
+      weekly_schedule: staff.weeklySchedule,
+      daily_activity: staff.dailyActivity,
+      maternity_leave: staff.maternityLeave || null,
+      updated_at: now,
+    }));
 
-    const nowStr = new Date().toLocaleString('fr-FR');
     try {
-      const updatedCfg = { ...cfg, lastSyncedAt: nowStr };
-      localStorage.setItem(STORAGE_KEY_SUPABASE, JSON.stringify(updatedCfg));
-    } catch {
-      // ignore
-    }
+      // Le même UUID mensuel est réutilisé : une modification remplace le snapshot,
+      // elle ne crée pas une nouvelle archive à chaque frappe.
+      await postUpsert(cleanUrl, cfg.tableNameSnapshots, snapshotPayload, cfg.anonKey, 'id');
+      await postUpsert(cleanUrl, cfg.tableNameConfig, configPayload, cfg.anonKey, 'id');
+      if (staffRows.length > 0) {
+        await postUpsert(cleanUrl, cfg.tableNameStaff, staffRows, cfg.anonKey, 'id');
+      }
 
-    return {
-      success: true,
-      configured: true,
-      message: `✅ « ${monthName} » sauvegardé localement et synchronisé sur Supabase (${nowStr}) !`,
-    };
-  } catch (err: any) {
-    console.warn('[Supabase Sync Warning]', err);
-    return {
-      success: false,
-      configured: true,
-      message: `Sauvegardé localement. Avertissement Supabase : ${err.message || 'Problème de connexion'}`,
-    };
-  }
+      const nowStr = new Date().toLocaleString('fr-FR');
+      try {
+        localStorage.setItem(
+          STORAGE_KEY_SUPABASE,
+          JSON.stringify({ ...cfg, lastSyncedAt: nowStr, autoSync: true })
+        );
+      } catch {
+        // La sauvegarde cloud est déjà confirmée ; le cache de configuration est secondaire.
+      }
+
+      return {
+        success: true,
+        configured: true,
+        message: `« ${monthName} » synchronisé sur Supabase (${staffRows.length} agents, ${nowStr}).`,
+      };
+    } catch (err) {
+      console.warn('[Supabase Sync Warning]', err);
+      return {
+        success: false,
+        configured: true,
+        message: err instanceof Error ? err.message : 'Échec de synchronisation Supabase.',
+      };
+    }
+  };
+
+  // Sérialise les envois afin qu'une requête plus ancienne ne termine pas après
+  // une requête plus récente et ne réécrive pas un état obsolète.
+  const current = syncQueue.then(run, run);
+  syncQueue = current.then(() => undefined, () => undefined);
+  return current;
 }
