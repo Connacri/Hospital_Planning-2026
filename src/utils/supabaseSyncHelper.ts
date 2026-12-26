@@ -53,6 +53,27 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(cfg.url && cfg.url.trim() && cfg.anonKey && cfg.anonKey.trim());
 }
 
+export function isSecretSupabaseKey(apiKey: string): boolean {
+  return apiKey.trim().startsWith('sb_secret_');
+}
+
+export function buildSupabaseHeaders(
+  apiKey: string,
+  extra?: Record<string, string>
+): Record<string, string> {
+  const key = apiKey.trim();
+  const headers: Record<string, string> = {
+    apikey: key,
+    ...(extra || {}),
+  };
+  // Only legacy JWT anon keys (eyJ...) should be passed as Authorization Bearer tokens.
+  // New publishable keys (sb_publishable_...) are not JWTs and cause HTTP 401 in Authorization.
+  if (key.startsWith('eyJ') && key.split('.').length === 3) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
 /**
  * Sauvegarde le snapshot complet du mois actif dans Supabase si la configuration existe.
  * Ne bloque jamais l'application en cas d'échec réseau ou configuration manquante.
@@ -70,12 +91,10 @@ export async function syncActiveMonthToSupabase(
   }
 
   const cleanUrl = cfg.url.trim().replace(/\/+$/, '');
-  const headers = {
-    apikey: cfg.anonKey.trim(),
-    Authorization: `Bearer ${cfg.anonKey.trim()}`,
+  const headers = buildSupabaseHeaders(cfg.anonKey, {
     'Content-Type': 'application/json',
     Prefer: 'resolution=merge-duplicates',
-  };
+  });
 
   const monthName = snapshot.config.guardMonthName || 'Mois Hospitalier';
 

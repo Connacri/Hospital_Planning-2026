@@ -28,6 +28,7 @@ import {
   StaffEntity,
   LeaveTypeItem,
 } from '../db/objectboxEngine';
+import { buildSupabaseHeaders, isSecretSupabaseKey } from '../utils/supabaseSyncHelper';
 
 interface SupabaseConfig {
   url: string;
@@ -256,12 +257,20 @@ ON CONFLICT (id) DO UPDATE SET
 `;
   }, [staffList, hospitalConfig, config.tableNameConfig, config.tableNameStaff]);
 
-  // Test Supabase Connection via direct PostgREST endpoint
+  // Test Supabase Connection via a table endpoint (avoiding /rest/v1/ OpenAPI root which requires a secret key)
   const handleTestConnection = async () => {
     if (!config.url || !config.anonKey) {
       setTestResult({
         success: false,
-        message: 'Veuillez saisir votre URL de projet Supabase et votre clé API (anon key).',
+        message: 'Veuillez saisir votre URL de projet Supabase et votre clé API publique (anon ou sb_publishable_...).',
+      });
+      return;
+    }
+
+    if (isSecretSupabaseKey(config.anonKey)) {
+      setTestResult({
+        success: false,
+        message: 'Clé secrète (sb_secret_...) détectée. N’utilisez jamais une clé secrète dans le navigateur : utilisez la clé publique (sb_publishable_... ou anon).',
       });
       return;
     }
@@ -270,31 +279,46 @@ ON CONFLICT (id) DO UPDATE SET
     setTestResult(null);
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
+    const testTable = (config.tableNameConfig || 'hospital_config').trim();
 
     try {
-      // Test basic connectivity to Supabase PostgREST root
-      const response = await fetch(`${cleanUrl}/rest/v1/`, {
-        method: 'GET',
-        headers: {
-          apikey: config.anonKey.trim(),
-          Authorization: `Bearer ${config.anonKey.trim()}`,
-        },
-      });
+      const response = await fetch(
+        `${cleanUrl}/rest/v1/${encodeURIComponent(testTable)}?select=id&limit=1`,
+        {
+          method: 'GET',
+          headers: buildSupabaseHeaders(config.anonKey),
+        }
+      );
 
       if (response.ok) {
         setTestResult({
           success: true,
-          message: 'Connexion réussie à Supabase ! L\'API REST PostgREST répond parfaitement.',
+          message: `Connexion réussie à Supabase ! La table « ${testTable} » est accessible via l'API REST.`,
           statusText: `Code HTTP ${response.status} (${response.statusText || 'OK'})`,
         });
         onShowToast('Connexion à Supabase validée avec succès !');
       } else {
         const errorText = await response.text();
-        setTestResult({
-          success: false,
-          message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez que la clé anon est exacte.`,
-          details: errorText.slice(0, 300),
-        });
+        const isMissingTable =
+          response.status === 404 ||
+          errorText.includes('PGRST205') ||
+          errorText.includes('does not exist');
+
+        if (isMissingTable) {
+          setTestResult({
+            success: true,
+            message: `Connexion Supabase réussie, mais la table « ${testTable} » n'existe pas encore. Exécutez le script SQL dans l'onglet « Générateur SQL & Tables ».`,
+            statusText: `Code HTTP ${response.status} (Table non créée)`,
+            details: errorText.slice(0, 300),
+          });
+          onShowToast('Clé API valide ! Exécutez le script SQL pour créer les tables.');
+        } else {
+          setTestResult({
+            success: false,
+            message: `L'API Supabase a renvoyé une erreur (Code HTTP ${response.status}). Vérifiez que la clé publique (anon ou sb_publishable_...) est exacte.`,
+            details: errorText.slice(0, 300),
+          });
+        }
       }
     } catch (err: any) {
       setTestResult({
@@ -318,12 +342,10 @@ ON CONFLICT (id) DO UPDATE SET
     setSyncProgress('Préparation du payload ObjectBox...');
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = {
+    const headers = buildSupabaseHeaders(config.anonKey, {
       'Content-Type': 'application/json',
-      apikey: config.anonKey.trim(),
-      Authorization: `Bearer ${config.anonKey.trim()}`,
       Prefer: 'resolution=merge-duplicates',
-    };
+    });
 
     try {
       // 1. Push Snapshot Backup to objectbox_sync_snapshots
@@ -433,10 +455,7 @@ ON CONFLICT (id) DO UPDATE SET
     setSyncProgress('Téléchargement des données distantes depuis Supabase...');
 
     const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = {
-      apikey: config.anonKey.trim(),
-      Authorization: `Bearer ${config.anonKey.trim()}`,
-    };
+    const headers = buildSupabaseHeaders(config.anonKey);
 
     try {
       // 1. Check for full snapshot in objectbox_sync_snapshots
@@ -704,17 +723,17 @@ ON CONFLICT (id) DO UPDATE SET
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Clé API Publique (anon key ou publishable key `pk_...`)
+                    Clé API Publique (anon key ou publishable key <code>sb_publishable_...</code>)
                   </label>
                   <input
                     type="password"
                     value={config.anonKey}
                     onChange={(e) => saveConfig({ anonKey: e.target.value })}
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... ou pk_..."
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... ou sb_publishable_..."
                     className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 font-mono focus:outline-hidden focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                   />
                   <span className="text-[11px] text-slate-500 mt-1 block">
-                    Dans Supabase Dashboard &gt; <strong>Project Settings &gt; API</strong> (clé <code>anon public</code>) ou <strong>API Keys</strong> (Publishable Key). C'est la clé publique sécurisée pour le client web.
+                    Dans Supabase Dashboard &gt; <strong>Project Settings &gt; API</strong> (clé <code>anon public</code>) ou <strong>API Keys</strong> (<code>sb_publishable_...</code>). N'utilisez jamais la clé secrète (<code>sb_secret_...</code>) dans le navigateur.
                   </span>
                 </div>
 
