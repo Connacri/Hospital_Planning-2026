@@ -84,7 +84,6 @@
 .is-exporting-pdf button,
 .is-exporting-pdf .no-print,
 .is-exporting-pdf [data-no-print="true"],
-.is-exporting-pdf [role="button"],
 .is-exporting-pdf .table-action-toolbar,
 .is-exporting-pdf .quick-actions-menu {
   display: none !important;
@@ -133,7 +132,6 @@
   button,
   .no-print,
   [data-no-print="true"],
-  [role="button"],
   .table-action-toolbar,
   .quick-actions-menu {
     display: none !important;

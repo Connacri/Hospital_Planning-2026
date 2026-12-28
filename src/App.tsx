@@ -72,6 +72,8 @@ import {
   buildGuard16hActivity,
   buildHygiene12hActivity,
   TableModificatifKey,
+  TableTargetKey,
+  SignaturePageKey,
   isTableModificatif,
   TABLE_MODIFICATIF_LABELS,
   GUARD_TEAM_THEMES,
@@ -103,6 +105,8 @@ import { TableManagementModal, TableModalTab } from './components/TableManagemen
 import { ColumnWidthsFloatingModal } from './components/ColumnWidthsFloatingModal';
 import { ExportSelectionModal, ExportTableOption } from './components/ExportSelectionModal';
 import { TableOrganizerModal } from './components/TableOrganizerModal';
+import { AddNoteModal } from './components/AddNoteModal';
+import { SignaturesScopeModal } from './components/SignaturesScopeModal';
 import { WindowsSystemIntegrityModal } from './components/WindowsSystemIntegrityModal';
 import { exportDirectPdf } from './utils/pdfExportHelper';
 import { translations, SupportedLocale } from './i18n/translations';
@@ -333,7 +337,7 @@ export default function App() {
     // Persistance directe vers Supabase via l'abonnement réactif du store (zéro localStorage)
     objectBoxStore.setValidationStatus(next, true);
   };
-  const [showOfficialStamp, setShowOfficialStamp] = useState(true);
+  const [showOfficialStamp, setShowOfficialStamp] = useState(false);
   const [showQrCode, setShowQrCode] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [exportProgress, setExportProgress] = useState({ current: 0, total: 0 });
@@ -348,6 +352,53 @@ export default function App() {
   const [organizerInitialCategory, setOrganizerInitialCategory] = useState<StaffCategory>('medical');
   const [isExportSelectionModalOpen, setIsExportSelectionModalOpen] = useState(false);
   const [isWindowsIntegrityModalOpen, setIsWindowsIntegrityModalOpen] = useState(false);
+  const [isAddNoteModalOpen, setIsAddNoteModalOpen] = useState(false);
+  const [noteModalTarget, setNoteModalTarget] = useState<TableTargetKey>('pdf1Page1');
+  const [isSignaturesModalOpen, setIsSignaturesModalOpen] = useState(false);
+  const [signaturesModalPageKey, setSignaturesModalPageKey] = useState<SignaturePageKey>('pdf1Page1');
+
+  const handleOpenAddNoteModal = (target: TableTargetKey = 'pdf1Page1') => {
+    setNoteModalTarget(target);
+    setIsAddNoteModalOpen(true);
+  };
+
+  const handleOpenSignaturesModal = (pageKey: SignaturePageKey) => {
+    setSignaturesModalPageKey(pageKey);
+    setIsSignaturesModalOpen(true);
+  };
+
+  const handleApplySignaturesForPages = (
+    pageKeys: SignaturePageKey[],
+    signatures: [string, string, string, string]
+  ) => {
+    const nextOverrides: Partial<Record<SignaturePageKey, [string, string, string, string]>> = {
+      ...(config.signaturesByPage || {}),
+    };
+    pageKeys.forEach((k) => {
+      nextOverrides[k] = [signatures[0], signatures[1], signatures[2], signatures[3]];
+    });
+    handleUpdateConfig({ signaturesByPage: nextOverrides });
+    showToast(
+      pageKeys.length === 1
+        ? 'Signatures enregistrées pour cette page uniquement.'
+        : `Signatures appliquées à ${pageKeys.length} pages.`
+    );
+  };
+
+  const handleResetSignaturesForPages = (pageKeys: SignaturePageKey[]) => {
+    const nextOverrides: Partial<Record<SignaturePageKey, [string, string, string, string]>> = {
+      ...(config.signaturesByPage || {}),
+    };
+    pageKeys.forEach((k) => {
+      delete nextOverrides[k];
+    });
+    handleUpdateConfig({ signaturesByPage: nextOverrides });
+    showToast(
+      pageKeys.length === 1
+        ? 'Signatures par défaut rétablies pour cette page.'
+        : `Signatures par défaut rétablies sur ${pageKeys.length} pages.`
+    );
+  };
 
   const handleOpenOrganizer = (category: StaffCategory = 'medical') => {
     setOrganizerInitialCategory(category);
@@ -501,7 +552,7 @@ export default function App() {
   };
 
   // Read-Only vs Edit Mode (protects against accidental schedule modifications)
-  const [isReadOnly, setIsReadOnly] = useState<boolean>(true);
+  const [isReadOnly, setIsReadOnly] = useState<boolean>(false);
   const [isQuickActionsOpen, setIsQuickActionsOpen] = useState<boolean>(true);
 
   const toggleReadOnly = (newValue?: boolean) => {
@@ -1390,30 +1441,36 @@ class HospitalPdfGenerator {
           <div className="space-y-4">
             {/* Orientation Selector ONLY (Portrait / Landscape) */}
             <div className="no-print flex justify-center w-full max-w-full px-1">
-              <div className="inline-flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] sm:text-xs font-semibold shadow-lg max-w-full">
+              <div className="inline-flex flex-nowrap items-center justify-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] sm:text-xs font-semibold shadow-lg w-full sm:w-auto max-w-full">
                 <button
                   type="button"
                   onClick={() => handleChangeOrientation('portrait')}
-                  className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
+                  className={`flex-1 sm:flex-initial min-w-0 flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
                     orientation === 'portrait'
                       ? 'bg-sky-600 text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <FileText className="w-4 h-4" />
-                  <span>{t.orientationPortrait}</span>
+                  <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="sm:hidden truncate">
+                    {t.orientationPortrait.replace(/\s*\([^)]*\)/, '')}
+                  </span>
+                  <span className="hidden sm:inline">{t.orientationPortrait}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleChangeOrientation('landscape')}
-                  className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
+                  className={`flex-1 sm:flex-initial min-w-0 flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
                     orientation === 'landscape'
                       ? 'bg-sky-600 text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>{t.orientationLandscape}</span>
+                  <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="sm:hidden truncate">
+                    {t.orientationLandscape.replace(/\s*\([^)]*\)/, '')}
+                  </span>
+                  <span className="hidden sm:inline">{t.orientationLandscape}</span>
                 </button>
               </div>
             </div>
@@ -1445,11 +1502,24 @@ class HospitalPdfGenerator {
                       config={config}
                       staffList={staffList}
                       readOnly={isReadOnly}
+                      validationStatus={validationStatus}
+                      showOfficialStamp={showOfficialStamp}
+                      showQrCode={showQrCode}
                       onUpdateConfig={handleUpdateConfig}
                       onUpdateStaffField={handleUpdateStaffField}
                       onUpdateDoctorWeekly={handleUpdateDoctorWeekly}
                       onAddStaff={handleAddStaff}
                       onDeleteStaff={handleDeleteStaff}
+                      onOpenGuardRotationModal={() => setIsGuardRotationModalOpen(true)}
+                      onOpenLeaveTypesModal={() => setIsLeaveTypesModalOpen(true)}
+                      onOpenMaternityModal={handleOpenMaternityModal}
+                      onOpenStaffLeaveModal={handleOpenStaffLeaveModal}
+                      onToggleTableModificatif={handleToggleTableModificatif}
+                      onOpenTableManagementModal={handleOpenTableManagement}
+                      onOpenAddNoteModal={handleOpenAddNoteModal}
+                      onOpenOrganizer={handleOpenOrganizer}
+                      onOpenSignaturesModal={handleOpenSignaturesModal}
+                      onExportSingleTable={handleExportSingleTable}
                     />
                   ) : (
                     <LandscapePdfSheets
@@ -1458,11 +1528,23 @@ class HospitalPdfGenerator {
                       staffList={staffList}
                       readOnly={isReadOnly}
                       activePaintCode={isReadOnly ? null : activePaintCode}
+                      validationStatus={validationStatus}
+                      showOfficialStamp={showOfficialStamp}
+                      showQrCode={showQrCode}
                       onUpdateConfig={handleUpdateConfig}
                       onUpdateStaffField={handleUpdateStaffField}
                       onUpdateStaffDayCell={handleUpdateStaffDayCell}
                       onAddStaff={handleAddStaff}
                       onDeleteStaff={handleDeleteStaff}
+                      onOpenGuardRotationModal={() => setIsGuardRotationModalOpen(true)}
+                      onOpenLeaveTypesModal={() => setIsLeaveTypesModalOpen(true)}
+                      onOpenMaternityModal={handleOpenMaternityModal}
+                      onOpenStaffLeaveModal={handleOpenStaffLeaveModal}
+                      onToggleTableModificatif={handleToggleTableModificatif}
+                      onOpenAddNoteModal={handleOpenAddNoteModal}
+                      onOpenOrganizer={handleOpenOrganizer}
+                      onOpenSignaturesModal={handleOpenSignaturesModal}
+                      onExportSingleTable={handleExportSingleTable}
                     />
                   )}
                 </div>
@@ -2496,6 +2578,25 @@ class HospitalPdfGenerator {
         isOpen={isColumnWidthsModalOpen}
         onClose={() => setIsColumnWidthsModalOpen(false)}
         orientation={orientation}
+      />
+
+      {/* MODAL: AJOUTER / GÉRER LES NOTES N.B. SUR LES PDF */}
+      <AddNoteModal
+        isOpen={isAddNoteModalOpen}
+        onClose={() => setIsAddNoteModalOpen(false)}
+        config={config}
+        initialTarget={noteModalTarget}
+        onSaveNoteSuccess={(msg) => showToast(msg)}
+      />
+
+      {/* MODAL: SIGNATURES DE BAS DE PAGE (1 PAGE OU PLUSIEURS PAGES) */}
+      <SignaturesScopeModal
+        isOpen={isSignaturesModalOpen}
+        initialPageKey={signaturesModalPageKey}
+        config={config}
+        onClose={() => setIsSignaturesModalOpen(false)}
+        onApplySignatures={handleApplySignaturesForPages}
+        onResetPages={handleResetSignaturesForPages}
       />
 
       {/* MODAL: CONTRÔLE D'INTÉGRITÉ SYSTÈME & BASE WINDOWS */}

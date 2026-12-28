@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Tag, Repeat, Check, HeartHandshake, Layers, Sparkles, FileText, Download, ArrowUpDown, GripVertical, CalendarPlus } from 'lucide-react';
+import { Plus, Trash2, Tag, Repeat, Check, HeartHandshake, Layers, Sparkles, FileText, Download, ArrowUpDown, GripVertical, CalendarPlus, PenLine } from 'lucide-react';
 import {
   HospitalDocumentConfig,
   StaffEntity,
@@ -15,6 +15,8 @@ import {
   isTableModificatif,
   getActiveNotesForTable,
   TableTargetKey,
+  SignaturePageKey,
+  getSignaturesForPage,
   cleanNoteText,
   getColumnWidths,
 } from '../db/objectboxEngine';
@@ -44,6 +46,7 @@ interface PortraitPdfSheetsProps {
   onOpenTableManagementModal?: (tab: 'table1' | 'table2' | 'table3') => void;
   onOpenAddNoteModal?: (target?: TableTargetKey) => void;
   onOpenOrganizer?: (category: StaffCategory) => void;
+  onOpenSignaturesModal?: (pageKey: SignaturePageKey) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
 }
 
@@ -237,6 +240,7 @@ const TableQuickActionToolbar: React.FC<{
   onOpenOrganizer?: (category: StaffCategory) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
   onOpenStaffLeaveModal?: (staffId?: number) => void;
+  onOpenGuardRotationModal?: () => void;
   showTeamSort?: boolean;
   onCustomSort?: (criteria: 'team' | 'name' | 'grade') => void;
   onCustomOrganizer?: () => void;
@@ -250,6 +254,7 @@ const TableQuickActionToolbar: React.FC<{
   onOpenOrganizer,
   onExportSingleTable,
   onOpenStaffLeaveModal,
+  onOpenGuardRotationModal,
   showTeamSort = true,
   onCustomSort,
   onCustomOrganizer,
@@ -258,12 +263,12 @@ const TableQuickActionToolbar: React.FC<{
   return (
     <div
       data-no-print="true"
-      className="no-print table-action-toolbar mb-2.5 mt-0.5 px-3 py-1.5 bg-slate-100/95 hover:bg-slate-100 rounded-2xl border border-slate-300 flex flex-wrap items-center justify-between gap-2 text-xs font-sans shadow-xs"
+      className="no-print table-action-toolbar w-[210mm] max-w-[210mm] mx-auto mb-1.5 px-3 py-1.5 bg-slate-900/95 backdrop-blur-md rounded-2xl border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs font-sans shadow-lg"
     >
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="font-bold text-slate-700 flex items-center gap-1 mr-1">
-          <ArrowUpDown className="w-3.5 h-3.5 text-sky-600" />
-          <span>Trier ce tableau :</span>
+        <span className="font-bold text-slate-200 flex items-center gap-1 mr-1">
+          <ArrowUpDown className="w-3.5 h-3.5 text-sky-400" />
+          <span>Trier :</span>
         </span>
 
         {showTeamSort && (
@@ -320,7 +325,19 @@ const TableQuickActionToolbar: React.FC<{
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        {onOpenGuardRotationModal && (
+          <button
+            type="button"
+            onClick={onOpenGuardRotationModal}
+            title="Gérer la rotation des équipes de garde (période ou perpétuelle)"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-sm transition-all hover:scale-105 active:scale-95"
+          >
+            <Repeat className="w-3.5 h-3.5 text-sky-100" />
+            <span>Rotation des Équipes</span>
+          </button>
+        )}
+
         {onOpenStaffLeaveModal && (
           <button
             type="button"
@@ -406,6 +423,8 @@ const OfficialPortraitFooter: React.FC<{
   showOfficialStamp?: boolean;
   showQrCode?: boolean;
   validationStatus?: ValidationStatus;
+  pageKey: SignaturePageKey;
+  onOpenSignaturesModal?: (pageKey: SignaturePageKey) => void;
 }> = ({
   config,
   onUpdateConfig,
@@ -415,12 +434,20 @@ const OfficialPortraitFooter: React.FC<{
   showOfficialStamp = false,
   showQrCode = false,
   validationStatus = 'draft',
+  pageKey,
+  onOpenSignaturesModal,
 }) => {
-  const sigs = config.signaturesPortrait;
+  const sigs = getSignaturesForPage(config, pageKey);
+  const isCustom = Boolean(config.signaturesByPage?.[pageKey]);
   const updateSig = (idx: 0 | 1 | 2 | 3, val: string) => {
     const next: [string, string, string, string] = [...sigs] as [string, string, string, string];
     next[idx] = val;
-    onUpdateConfig({ signaturesPortrait: next });
+    onUpdateConfig({
+      signaturesByPage: {
+        ...(config.signaturesByPage || {}),
+        [pageKey]: next,
+      },
+    });
   };
 
   return (
@@ -456,9 +483,27 @@ const OfficialPortraitFooter: React.FC<{
       </div>
 
       {/* Espace vertical entre la date (Fait à Aïn el Türck le : ...) et les signatures officielles */}
-      <div className={compact ? 'h-6 sm:h-7' : 'h-8 sm:h-10'} aria-hidden="true" />
+      <div className={`${compact ? 'h-6 sm:h-7' : 'h-8 sm:h-10'} relative`} aria-hidden="true">
+        {!readOnly && onOpenSignaturesModal && (
+          <div className="no-print absolute right-0 bottom-1 z-20">
+            <button
+              type="button"
+              onClick={() => onOpenSignaturesModal(pageKey)}
+              title="Modifier les signatures pour cette page uniquement ou pour plusieurs pages"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-sans font-bold border shadow-sm transition-colors ${
+                isCustom
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-white/95 hover:bg-slate-100 text-slate-700 border-slate-300'
+              }`}
+            >
+              <PenLine className="w-2.5 h-2.5" />
+              <span>{isCustom ? 'Signatures (modifiées)' : 'Signatures (1 ou + pages)'}</span>
+            </button>
+          </div>
+        )}
+      </div>
 
-      {/* Signatures Row */}
+      {/* Signatures Row (sans cachet généré — espace laissé libre pour le cachet physique) */}
       <div className={`grid grid-cols-4 text-center text-[12.5px] sm:text-[13px] font-bold text-black ${compact ? 'pb-0.5' : 'pb-1'}`}>
         <div>
           <EditableText value={sigs[0]} readOnly={readOnly} onChange={(v) => updateSig(0, v)} />
@@ -471,11 +516,6 @@ const OfficialPortraitFooter: React.FC<{
         </div>
         <div className="relative flex flex-col items-center">
           <EditableText value={sigs[3]} readOnly={readOnly} onChange={(v) => updateSig(3, v)} />
-          {showOfficialStamp && (
-            <div className="absolute top-2 right-1 z-10 pointer-events-none">
-              <OfficialHospitalStamp />
-            </div>
-          )}
         </div>
       </div>
 
@@ -506,6 +546,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
   onOpenTableManagementModal,
   onOpenAddNoteModal,
   onOpenOrganizer,
+  onOpenSignaturesModal,
   onExportSingleTable,
 }) => {
   const doctors = staffList
@@ -645,28 +686,28 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p1') &&
         doctorChunksP1.map((chunk, chunkIdx) => (
-          <section
-            key={`doc-p1-${chunkIdx}`}
-            id={`doc-sheet-p1-${chunkIdx}`}
-            aria-label={`PDF 1 Page 1 - Planning des Médecins ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
-          >
-            <div>
-              <TableQuickActionToolbar
-                title="Planning Hebdomadaire des Médecins"
-                category="medical"
-                sheetId={`doc-sheet-p1-${chunkIdx}`}
-                filename="EH_AinElTurck_Planning_Hebdomadaire_Medecins.pdf"
-                orientation="portrait"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialPortraitHeader
+          <div key={`doc-p1-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Planning Hebdomadaire des Médecins"
+              category="medical"
+              sheetId={`doc-sheet-p1-${chunkIdx}`}
+              filename="EH_AinElTurck_Planning_Hebdomadaire_Medecins.pdf"
+              orientation="portrait"
+              readOnly={readOnly}
+              showTeamSort={false}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            />
+            <section
+              id={`doc-sheet-p1-${chunkIdx}`}
+              aria-label={`PDF 1 Page 1 - Planning des Médecins ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
+            >
+              <div>
+                <OfficialPortraitHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 readOnly={readOnly}
@@ -701,7 +742,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                   )}
                 </h2>
                 {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-1.5 flex justify-center">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                    <div className="absolute -top-0.5 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf1Page1')}
@@ -715,6 +757,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf1Page1') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf1Page1') ? 'Oui' : 'Non'}</span>
                     </button>
+                    </div>
                   </div>
                 )}
                 <div className="text-[16px] font-medium text-black mt-1">
@@ -725,7 +768,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                   />
                 </div>
                 {!readOnly && (
-                  <div className="no-print mt-2 flex justify-end gap-2 flex-wrap">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                    <div className="absolute -top-7 right-0 flex justify-end gap-2 flex-wrap">
                     {onOpenAddNoteModal && (
                       <button
                         type="button"
@@ -748,6 +792,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                         <span>Formulaire 1er Tableau : Réorganiser &amp; Affecter</span>
                       </button>
                     )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -871,7 +916,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
 
               {/* Add Doctor Row Button (No-Print) */}
               {!readOnly && chunkIdx === doctorChunksP1.length - 1 && (
-                <div className="no-print mt-2 flex justify-end">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                  <div className="absolute top-0.5 right-0">
                   <button
                     type="button"
                     onClick={handleAddDoctor}
@@ -880,6 +926,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     <Plus className="w-3.5 h-3.5" />
                     <span>Ajouter un médecin</span>
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -935,8 +982,11 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
               showOfficialStamp={showOfficialStamp}
               showQrCode={showQrCode}
               validationStatus={validationStatus}
+              pageKey="pdf1Page1"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
 
       {/* =====================================================================
@@ -944,28 +994,28 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p2') &&
         doctorChunksP2.map((chunk, chunkIdx) => (
-          <section
-            key={`doc-p2-${chunkIdx}`}
-            id={`doc-sheet-p2-${chunkIdx}`}
-            aria-label={`PDF 1 Page 2 - Liste du personnel médical ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
-          >
-            <div>
-              <TableQuickActionToolbar
-                title="Liste Nominative du Personnel Médical & OBS"
-                category="medical"
-                sheetId={`doc-sheet-p2-${chunkIdx}`}
-                filename="EH_AinElTurck_Liste_Personnel_Medical_OBS.pdf"
-                orientation="portrait"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialPortraitHeader
+          <div key={`doc-p2-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Liste Nominative du Personnel Médical & OBS"
+              category="medical"
+              sheetId={`doc-sheet-p2-${chunkIdx}`}
+              filename="EH_AinElTurck_Liste_Personnel_Medical_OBS.pdf"
+              orientation="portrait"
+              readOnly={readOnly}
+              showTeamSort={false}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            />
+            <section
+              id={`doc-sheet-p2-${chunkIdx}`}
+              aria-label={`PDF 1 Page 2 - Liste du personnel médical ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
+            >
+              <div>
+                <OfficialPortraitHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 readOnly={readOnly}
@@ -1003,7 +1053,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       )}
                     </h2>
                     {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                      <div className="no-print mt-1.5 flex justify-center">
+                      <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                        <div className="absolute -top-0.5 flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => onToggleTableModificatif('pdf1Page2')}
@@ -1017,6 +1068,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                           <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf1Page2') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                           <span>Modificatif : {isTableModificatif(config, 'pdf1Page2') ? 'Oui' : 'Non'}</span>
                         </button>
+                        </div>
                       </div>
                     )}
                     <div className="text-[15px] font-medium text-black mt-1.5">
@@ -1027,7 +1079,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                       />
                     </div>
                     {!readOnly && (
-                      <div className="no-print mt-2 flex justify-end gap-2 flex-wrap">
+                      <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                        <div className="absolute -top-7 right-0 flex justify-end gap-2 flex-wrap">
                         {onOpenAddNoteModal && (
                           <button
                             type="button"
@@ -1050,6 +1103,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                             <span>Formulaire 2ème Tableau : Réordonner</span>
                           </button>
                         )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1196,7 +1250,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
               })()}
 
               {!readOnly && chunkIdx === doctorChunksP2.length - 1 && (
-                <div className="no-print mt-2 flex justify-end">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                  <div className="absolute top-0.5 right-0">
                   <button
                     type="button"
                     onClick={handleAddDoctor}
@@ -1205,6 +1260,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     <Plus className="w-3.5 h-3.5" />
                     <span>Ajouter un médecin</span>
                   </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1216,44 +1272,49 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
               showOfficialStamp={showOfficialStamp}
               showQrCode={showQrCode}
               validationStatus={validationStatus}
+              pageKey="pdf1Page2"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
 
       {/* =====================================================================
           PDF 1 — PAGE 3: Planning du Personnel Paramédical du Mois
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p3') && (
-        <section
-          id="doc-sheet-p3"
-          aria-label="PDF 1 Page 3 - Planning du Personnel Paramédical"
-          className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
-        >
-          <div>
-            <TableQuickActionToolbar
-              title="Planning du Personnel Paramédical & Corps Commun"
-              category="paramedical_guard"
-              sheetId="doc-sheet-p3"
-              filename="EH_AinElTurck_Planning_Paramedical_Portrait.pdf"
-              orientation="portrait"
-              readOnly={readOnly}
-              showTeamSort={true}
-              onCustomSort={(criteria) => {
-                objectBoxStore.sortStaffByCategory('paramedical_guard', criteria, 'asc', 'both');
-                objectBoxStore.sortStaffByCategory('paramedical_day', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
-                objectBoxStore.sortStaffByCategory('hygiene', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
-              }}
-              onCustomOrganizer={() => {
-                if (onOpenTableManagementModal) {
-                  onOpenTableManagementModal('table3');
-                } else if (onOpenOrganizer) {
-                  onOpenOrganizer('paramedical_guard');
-                }
-              }}
-              onExportSingleTable={onExportSingleTable}
-              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-            />
-            <OfficialPortraitHeader config={config} onUpdateConfig={onUpdateConfig} readOnly={readOnly} compact={true} />
+        <div className="flex flex-col items-center">
+          <TableQuickActionToolbar
+            title="Planning du Personnel Paramédical & Corps Commun"
+            category="paramedical_guard"
+            sheetId="doc-sheet-p3"
+            filename="EH_AinElTurck_Planning_Paramedical_Portrait.pdf"
+            orientation="portrait"
+            readOnly={readOnly}
+            showTeamSort={true}
+            onCustomSort={(criteria) => {
+              objectBoxStore.sortStaffByCategory('paramedical_guard', criteria, 'asc', 'both');
+              objectBoxStore.sortStaffByCategory('paramedical_day', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
+              objectBoxStore.sortStaffByCategory('hygiene', criteria === 'team' ? 'name' : criteria, 'asc', 'both');
+            }}
+            onCustomOrganizer={() => {
+              if (onOpenTableManagementModal) {
+                onOpenTableManagementModal('table3');
+              } else if (onOpenOrganizer) {
+                onOpenOrganizer('paramedical_guard');
+              }
+            }}
+            onExportSingleTable={onExportSingleTable}
+            onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            onOpenGuardRotationModal={onOpenGuardRotationModal}
+          />
+          <section
+            id="doc-sheet-p3"
+            aria-label="PDF 1 Page 3 - Planning du Personnel Paramédical"
+            className="a4-portrait-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-start font-pdf scroll-mt-20"
+          >
+            <div>
+              <OfficialPortraitHeader config={config} onUpdateConfig={onUpdateConfig} readOnly={readOnly} compact={true} />
 
             {/* Title Block */}
             <div className="mt-3 mb-2 text-center">
@@ -1270,7 +1331,8 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                 )}
               </h2>
               {!readOnly && onToggleTableModificatif && (
-                <div className="no-print mt-1 flex justify-center">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                  <div className="absolute -top-0.5 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onToggleTableModificatif('pdf1Page3')}
@@ -1284,12 +1346,14 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf1Page3') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                     <span>Modificatif : {isTableModificatif(config, 'pdf1Page3') ? 'Oui' : 'Non'}</span>
                   </button>
+                  </div>
                 </div>
               )}
             </div>
 
             {!readOnly && (
-              <div className="no-print mb-2 flex items-center justify-end gap-2 text-xs flex-wrap">
+              <div className="no-print relative h-0 overflow-visible z-20">
+                <div className="absolute -top-7 right-0 flex items-center justify-end gap-1.5 text-xs flex-wrap max-w-full">
                 {onOpenAddNoteModal && (
                   <button
                     type="button"
@@ -1348,6 +1412,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
                     <span>Rotation des gardes</span>
                   </button>
                 )}
+                </div>
               </div>
             )}
 
@@ -1760,8 +1825,11 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
             showOfficialStamp={showOfficialStamp}
             showQrCode={showQrCode}
             validationStatus={validationStatus}
+            pageKey="pdf1Page3"
+            onOpenSignaturesModal={onOpenSignaturesModal}
           />
-        </section>
+          </section>
+        </div>
       )}
     </div>
   );

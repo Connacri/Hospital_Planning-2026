@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Trash2, PaintBucket, Repeat, Tag, HeartHandshake, FileText, Download, ArrowUpDown, GripVertical, CalendarPlus, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, PaintBucket, Repeat, Tag, HeartHandshake, FileText, Download, ArrowUpDown, GripVertical, CalendarPlus, AlertTriangle, PenLine } from 'lucide-react';
 import {
   HospitalDocumentConfig,
   StaffEntity,
@@ -13,6 +13,8 @@ import {
   isTableModificatif,
   getActiveNotesForTable,
   TableTargetKey,
+  SignaturePageKey,
+  getSignaturesForPage,
   cleanNoteText,
   getColumnWidths,
   detectGuardTeamLeaveConflicts,
@@ -44,6 +46,7 @@ interface LandscapePdfSheetsProps {
   onToggleTableModificatif?: (key: TableModificatifKey) => void;
   onOpenAddNoteModal?: (target?: TableTargetKey) => void;
   onOpenOrganizer?: (category: StaffCategory) => void;
+  onOpenSignaturesModal?: (pageKey: SignaturePageKey) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
 }
 
@@ -57,6 +60,7 @@ const TableQuickActionToolbar: React.FC<{
   onOpenOrganizer?: (category: StaffCategory) => void;
   onExportSingleTable?: (sheetId: string, title: string, filename: string, orientation: 'portrait' | 'landscape') => void;
   onOpenStaffLeaveModal?: (staffId?: number) => void;
+  onOpenGuardRotationModal?: () => void;
   showTeamSort?: boolean;
 }> = ({
   title,
@@ -68,18 +72,19 @@ const TableQuickActionToolbar: React.FC<{
   onOpenOrganizer,
   onExportSingleTable,
   onOpenStaffLeaveModal,
+  onOpenGuardRotationModal,
   showTeamSort = true,
 }) => {
   if (readOnly) return null;
   return (
     <div
       data-no-print="true"
-      className="no-print table-action-toolbar mb-2.5 mt-0.5 px-3 py-1.5 bg-slate-100/95 hover:bg-slate-100 rounded-2xl border border-slate-300 flex flex-wrap items-center justify-between gap-2 text-xs font-sans shadow-xs"
+      className="no-print table-action-toolbar w-[297mm] max-w-[297mm] mx-auto mb-1.5 px-3 py-1.5 bg-slate-900/95 backdrop-blur-md rounded-2xl border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs font-sans shadow-lg"
     >
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="font-bold text-slate-700 flex items-center gap-1 mr-1">
-          <ArrowUpDown className="w-3.5 h-3.5 text-sky-600" />
-          <span>Trier ce tableau :</span>
+        <span className="font-bold text-slate-200 flex items-center gap-1 mr-1">
+          <ArrowUpDown className="w-3.5 h-3.5 text-sky-400" />
+          <span>Trier :</span>
         </span>
 
         {showTeamSort && (
@@ -124,7 +129,19 @@ const TableQuickActionToolbar: React.FC<{
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        {onOpenGuardRotationModal && (
+          <button
+            type="button"
+            onClick={onOpenGuardRotationModal}
+            title="Gérer la rotation des équipes de garde (période ou perpétuelle)"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-sm transition-all hover:scale-105 active:scale-95"
+          >
+            <Repeat className="w-3.5 h-3.5 text-sky-100" />
+            <span>Rotation des Équipes</span>
+          </button>
+        )}
+
         {onOpenStaffLeaveModal && (
           <button
             type="button"
@@ -317,22 +334,50 @@ export const OfficialLandscapeSignaturesFooter: React.FC<{
   onUpdateConfig: (partial: Partial<HospitalDocumentConfig>) => void;
   readOnly?: boolean;
   showOfficialStamp?: boolean;
+  pageKey?: SignaturePageKey;
+  onOpenSignaturesModal?: (pageKey: SignaturePageKey) => void;
 }> = ({
   config,
   onUpdateConfig,
   readOnly = false,
   showOfficialStamp = false,
+  pageKey = 'pdf2Page1',
+  onOpenSignaturesModal,
 }) => {
-  const sigs = config.signaturesLandscape;
+  const sigs = getSignaturesForPage(config, pageKey);
+  const isCustom = Boolean(config.signaturesByPage?.[pageKey]);
   const updateSig = (idx: 0 | 1 | 2 | 3, val: string) => {
     const next: [string, string, string, string] = [...sigs] as [string, string, string, string];
     next[idx] = val;
-    onUpdateConfig({ signaturesLandscape: next });
+    onUpdateConfig({
+      signaturesByPage: {
+        ...(config.signaturesByPage || {}),
+        [pageKey]: next,
+      },
+    });
   };
 
   return (
-    <div className="font-pdf text-black mt-auto pt-3 pb-1 shrink-0">
-      {/* Signatures Row à la fin de la page paysage */}
+    <div className="font-pdf text-black mt-auto pt-2 pb-1 shrink-0 relative">
+      {!readOnly && onOpenSignaturesModal && (
+        <div className="no-print absolute right-0 -top-4 z-20">
+          <button
+            type="button"
+            onClick={() => onOpenSignaturesModal(pageKey)}
+            title="Modifier les signatures pour cette page uniquement ou pour plusieurs pages"
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-sans font-bold border shadow-sm transition-colors ${
+              isCustom
+                ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                : 'bg-white/95 hover:bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+          >
+            <PenLine className="w-2.5 h-2.5" />
+            <span>{isCustom ? 'Signatures (modifiées)' : 'Signatures (1 ou + pages)'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Signatures Row à la fin de la page paysage (sans cachet généré — espace libre pour le cachet physique) */}
       <div className="grid grid-cols-4 text-center text-[12.5px] sm:text-[13px] font-bold">
         <div>
           <EditableText value={sigs[0]} readOnly={readOnly} onChange={(v) => updateSig(0, v)} />
@@ -345,11 +390,6 @@ export const OfficialLandscapeSignaturesFooter: React.FC<{
         </div>
         <div className="relative flex flex-col items-center">
           <EditableText value={sigs[3]} readOnly={readOnly} onChange={(v) => updateSig(3, v)} />
-          {showOfficialStamp && (
-            <div className="absolute top-2 right-1 z-10 pointer-events-none">
-              <OfficialHospitalStamp />
-            </div>
-          )}
         </div>
       </div>
 
@@ -744,7 +784,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                   const isCellConflicted = Boolean(dayConflict && isLeave);
 
                   const dayCellBg = isBlack
-                    ? 'bg-black text-white border-[#222222]'
+                    ? 'bg-black text-white border-[#222222] print:bg-black print:text-white'
                     : isCellConflicted
                       ? 'bg-amber-100 text-amber-950 border-amber-400 font-bold ring-1 ring-amber-400'
                       : isFerie
@@ -754,6 +794,14 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                           : isHoliday
                             ? 'bg-red-50 text-red-950 border-red-300'
                             : 'bg-white text-black border-[#CCCCCC]';
+
+                  const dayCellTextClass = isBlack
+                    ? 'font-bold text-white print:text-white'
+                    : isFerie
+                      ? 'font-bold text-red-700'
+                      : isConge
+                        ? 'font-bold text-amber-800'
+                        : '';
 
                   if (readOnly) {
                     cells.push(
@@ -769,7 +817,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                         }
                       >
                         <div className="flex items-center justify-center gap-0.5">
-                          <span className={isFerie ? 'font-bold text-red-700' : isConge ? 'font-bold text-amber-800' : ''}>
+                          <span className={dayCellTextClass}>
                             {cellVal}
                           </span>
                           {isCellConflicted && (
@@ -807,7 +855,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-center gap-0.5">
-                          <span className={isFerie ? 'font-bold text-red-700' : isConge ? 'font-bold text-amber-800' : ''}>
+                          <span className={dayCellTextClass}>
                             {cellVal}
                           </span>
                           {isCellConflicted && (
@@ -836,7 +884,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                             value={cellVal}
                             darkSurface={isBlack}
                             readOnly={readOnly}
-                            className={isFerie ? 'font-bold text-red-700' : isConge ? 'font-bold text-amber-800' : ''}
+                            className={dayCellTextClass}
                             onChange={(v) => onUpdateStaffDayCell(staff.id, col.day, v)}
                           />
                           {isCellConflicted && (
@@ -884,6 +932,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
   onToggleTableModificatif,
   onOpenAddNoteModal,
   onOpenOrganizer,
+  onOpenSignaturesModal,
   onExportSingleTable,
 }) => {
   const medicalRows = staffList
@@ -932,28 +981,28 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p1') &&
         medicalChunks.map((chunk, chunkIdx) => (
-          <section
-            key={`med-page-${chunkIdx}`}
-            id={`doc-sheet-l1-${chunkIdx}`}
-            aria-label={`PDF 2 Page 1 - Tableau d'activité Personnel Médical ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
-          >
-            <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Médicale (08h-16h)"
-                category="medical"
-                sheetId={`doc-sheet-l1-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Medical_08h-16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialLandscapeHeader
+          <div key={`med-page-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Tableau d'Activité Médicale (08h-16h)"
+              category="medical"
+              sheetId={`doc-sheet-l1-${chunkIdx}`}
+              filename="EH_AinElTurck_Tableau_Activite_Medical_08h-16h.pdf"
+              orientation="landscape"
+              readOnly={readOnly}
+              showTeamSort={false}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            />
+            <section
+              id={`doc-sheet-l1-${chunkIdx}`}
+              aria-label={`PDF 2 Page 1 - Tableau d'activité Personnel Médical ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
+            >
+              <div className="flex flex-col">
+                <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 readOnly={readOnly}
@@ -987,7 +1036,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                   )}
                 </h2>
                 {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-1 flex justify-center">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                    <div className="absolute -top-0.5 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf2Page1')}
@@ -1001,6 +1051,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf2Page1') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf2Page1') ? 'Oui' : 'Non'}</span>
                     </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1021,7 +1072,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               />
 
               {!readOnly && chunkIdx === medicalChunks.length - 1 && (
-                <div className="no-print mt-1.5 flex justify-end">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                  <div className="absolute top-0.5 right-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -1044,6 +1096,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     <Plus className="w-3 h-3" />
                     <span>Ajouter ligne</span>
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -1067,8 +1120,11 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               onUpdateConfig={onUpdateConfig}
               readOnly={readOnly}
               showOfficialStamp={showOfficialStamp}
+              pageKey="pdf2Page1"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
 
       {/* =====================================================================
@@ -1076,28 +1132,28 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p2') &&
         paramedicalDayChunks.map((chunk, chunkIdx) => (
-          <section
-            key={`pday-page-${chunkIdx}`}
-            id={`doc-sheet-l2-${chunkIdx}`}
-            aria-label={`PDF 2 Page 2 - Tableau d'activité 08h-16h ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
-          >
-            <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Paramédicale Jour (08h-16h)"
-                category="paramedical_day"
-                sheetId={`doc-sheet-l2-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Paramedical_Jour_08h-16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialLandscapeHeader
+          <div key={`pday-page-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Tableau d'Activité Paramédicale Jour (08h-16h)"
+              category="paramedical_day"
+              sheetId={`doc-sheet-l2-${chunkIdx}`}
+              filename="EH_AinElTurck_Tableau_Activite_Paramedical_Jour_08h-16h.pdf"
+              orientation="landscape"
+              readOnly={readOnly}
+              showTeamSort={false}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            />
+            <section
+              id={`doc-sheet-l2-${chunkIdx}`}
+              aria-label={`PDF 2 Page 2 - Tableau d'activité 08h-16h ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
+            >
+              <div className="flex flex-col">
+                <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 readOnly={readOnly}
@@ -1131,7 +1187,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                   )}
                 </h2>
                 {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-1 flex justify-center">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                    <div className="absolute -top-0.5 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf2Page2')}
@@ -1145,6 +1202,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf2Page2') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf2Page2') ? 'Oui' : 'Non'}</span>
                     </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1165,7 +1223,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               />
 
               {!readOnly && chunkIdx === paramedicalDayChunks.length - 1 && (
-                <div className="no-print mt-1.5 flex justify-end">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                  <div className="absolute top-0.5 right-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -1188,6 +1247,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     <Plus className="w-3 h-3" />
                     <span>Ajouter ligne</span>
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -1211,8 +1271,11 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               onUpdateConfig={onUpdateConfig}
               readOnly={readOnly}
               showOfficialStamp={showOfficialStamp}
+              pageKey="pdf2Page2"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
 
       {/* =====================================================================
@@ -1220,28 +1283,29 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p3') &&
         paramedicalGuardChunks.map((chunk, chunkIdx) => (
-          <section
-            key={`pguard-page-${chunkIdx}`}
-            id={`doc-sheet-l3-${chunkIdx}`}
-            aria-label={`PDF 2 Page 3 - Tableau d'activité 16h Équipes A-E ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
-          >
-            <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau de Garde Paramédicale (16h — Équipes A-E)"
-                category="paramedical_guard"
-                sheetId={`doc-sheet-l3-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Garde_Paramedicale_16h.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={true}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialLandscapeHeader
+          <div key={`pguard-page-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Tableau de Garde Paramédicale (16h — Équipes A-E)"
+              category="paramedical_guard"
+              sheetId={`doc-sheet-l3-${chunkIdx}`}
+              filename="EH_AinElTurck_Tableau_Garde_Paramedicale_16h.pdf"
+              orientation="landscape"
+              readOnly={readOnly}
+              showTeamSort={true}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+              onOpenGuardRotationModal={onOpenGuardRotationModal}
+            />
+            <section
+              id={`doc-sheet-l3-${chunkIdx}`}
+              aria-label={`PDF 2 Page 3 - Tableau d'activité 16h Équipes A-E ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
+            >
+              <div className="flex flex-col">
+                <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 compact
@@ -1276,7 +1340,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                   )}
                 </h2>
                 {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-0.5 flex justify-center">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                    <div className="absolute -top-0.5 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf2Page3')}
@@ -1290,6 +1355,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf2Page3') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf2Page3') ? 'Oui' : 'Non'}</span>
                     </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1312,7 +1378,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               />
 
               {!readOnly && chunkIdx === paramedicalGuardChunks.length - 1 && (
-                <div className="no-print mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="no-print relative h-0 overflow-visible z-20">
+                  <div className="absolute top-0.5 left-0 right-0 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {onOpenMaternityModal && (
                       <button
@@ -1365,6 +1432,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     <Plus className="w-3 h-3" />
                     <span>Ajouter ligne</span>
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -1388,8 +1456,11 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               onUpdateConfig={onUpdateConfig}
               readOnly={readOnly}
               showOfficialStamp={showOfficialStamp}
+              pageKey="pdf2Page3"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
 
       {/* =====================================================================
@@ -1397,28 +1468,28 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p4' || (activeSubPage as string) === 'p5') &&
         hygieneChunks.map((chunk, chunkIdx) => (
-          <section
-            key={`hyg-page-${chunkIdx}`}
-            id={`doc-sheet-l4-${chunkIdx}`}
-            aria-label={`PDF 2 Page 4 - Tableau d'activité Agents d'Hygiène 12h ${
-              chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
-            }`}
-            className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
-          >
-            <div className="flex flex-col">
-              <TableQuickActionToolbar
-                title="Tableau d'Activité Agents d'Hygiène (12h)"
-                category="hygiene"
-                sheetId={`doc-sheet-l4-${chunkIdx}`}
-                filename="EH_AinElTurck_Tableau_Activite_Hygiene.pdf"
-                orientation="landscape"
-                readOnly={readOnly}
-                showTeamSort={false}
-                onOpenOrganizer={onOpenOrganizer}
-                onExportSingleTable={onExportSingleTable}
-                onOpenStaffLeaveModal={onOpenStaffLeaveModal}
-              />
-              <OfficialLandscapeHeader
+          <div key={`hyg-page-${chunkIdx}`} className="flex flex-col items-center">
+            <TableQuickActionToolbar
+              title="Tableau d'Activité Agents d'Hygiène (12h)"
+              category="hygiene"
+              sheetId={`doc-sheet-l4-${chunkIdx}`}
+              filename="EH_AinElTurck_Tableau_Activite_Hygiene.pdf"
+              orientation="landscape"
+              readOnly={readOnly}
+              showTeamSort={false}
+              onOpenOrganizer={onOpenOrganizer}
+              onExportSingleTable={onExportSingleTable}
+              onOpenStaffLeaveModal={onOpenStaffLeaveModal}
+            />
+            <section
+              id={`doc-sheet-l4-${chunkIdx}`}
+              aria-label={`PDF 2 Page 4 - Tableau d'activité Agents d'Hygiène 12h ${
+                chunkIdx > 0 ? `(Suite ${chunkIdx + 1})` : ''
+              }`}
+              className="a4-landscape-sheet shadow-xl border border-slate-300 p-[1.27cm] flex flex-col justify-between font-pdf scroll-mt-20"
+            >
+              <div className="flex flex-col">
+                <OfficialLandscapeHeader
                 config={config}
                 onUpdateConfig={onUpdateConfig}
                 readOnly={readOnly}
@@ -1452,7 +1523,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                   )}
                 </h2>
                 {!readOnly && onToggleTableModificatif && chunkIdx === 0 && (
-                  <div className="no-print mt-1 flex justify-center">
+                  <div className="no-print relative h-0 overflow-visible z-20 flex justify-center">
+                    <div className="absolute -top-0.5 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onToggleTableModificatif('pdf2Page5')}
@@ -1466,6 +1538,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                       <span className={`w-1.5 h-1.5 rounded-full ${isTableModificatif(config, 'pdf2Page5') ? 'bg-amber-600' : 'bg-slate-400'}`} />
                       <span>Modificatif : {isTableModificatif(config, 'pdf2Page5') ? 'Oui' : 'Non'}</span>
                     </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1486,7 +1559,8 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               />
 
               {!readOnly && chunkIdx === hygieneChunks.length - 1 && (
-                <div className="no-print mt-1.5 flex justify-end">
+                <div className="no-print relative h-0 overflow-visible z-20 flex justify-end">
+                  <div className="absolute top-0.5 right-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -1509,6 +1583,7 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
                     <Plus className="w-3 h-3" />
                     <span>Ajouter ligne</span>
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -1532,8 +1607,11 @@ export const LandscapePdfSheets: React.FC<LandscapePdfSheetsProps> = ({
               onUpdateConfig={onUpdateConfig}
               readOnly={readOnly}
               showOfficialStamp={showOfficialStamp}
+              pageKey="pdf2Page5"
+              onOpenSignaturesModal={onOpenSignaturesModal}
             />
-          </section>
+            </section>
+          </div>
         ))}
     </div>
   );

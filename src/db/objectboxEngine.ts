@@ -151,6 +151,7 @@ export interface HospitalDocumentConfig {
   documentNotes?: DocumentNoteItem[];
   signaturesPortrait: [string, string, string, string];
   signaturesLandscape: [string, string, string, string];
+  signaturesByPage?: Partial<Record<Exclude<TableTargetKey, 'all'>, [string, string, string, string]>>;
   daysColumns: DayColumnMeta[];
   guardRotationOrder?: string[];
   guardMonthName?: string;
@@ -248,6 +249,41 @@ export const TABLE_TARGET_LABELS: Record<TableTargetKey, string> = {
   pdf2Page3: 'Tableau Garde Paramédicale (16h)',
   pdf2Page5: 'Tableau Hygiène (12h)',
 };
+
+export type SignaturePageKey = Exclude<TableTargetKey, 'all'>;
+
+export const SIGNATURE_PAGE_ORDER: SignaturePageKey[] = [
+  'pdf1Page1',
+  'pdf1Page2',
+  'pdf1Page3',
+  'pdf2Page1',
+  'pdf2Page2',
+  'pdf2Page3',
+  'pdf2Page5',
+];
+
+export const SIGNATURE_PAGE_LABELS: Record<SignaturePageKey, string> = {
+  pdf1Page1: 'Portrait P1 — Planning Hebdomadaire Médecins',
+  pdf1Page2: 'Portrait P2 — Liste Personnel Médical & OBS',
+  pdf1Page3: 'Portrait P3 — Planning Paramédical & Hygiène',
+  pdf2Page1: 'Paysage P1 — Tableau Activité Médicale (08h-16h)',
+  pdf2Page2: 'Paysage P2 — Tableau Activité Paramédicale Jour (08h-16h)',
+  pdf2Page3: 'Paysage P3 — Tableau Garde Paramédicale (16h Équipes A-E)',
+  pdf2Page5: 'Paysage P4 — Tableau Agents d’Hygiène (12h)',
+};
+
+export function getSignaturesForPage(
+  config: HospitalDocumentConfig,
+  pageKey?: SignaturePageKey
+): [string, string, string, string] {
+  if (pageKey && config.signaturesByPage?.[pageKey]) {
+    const custom = config.signaturesByPage[pageKey]!;
+    return [custom[0] ?? '', custom[1] ?? '', custom[2] ?? '', custom[3] ?? ''];
+  }
+  const isPortrait = pageKey ? pageKey.startsWith('pdf1') : true;
+  const fallback = isPortrait ? config.signaturesPortrait : config.signaturesLandscape;
+  return [fallback[0] ?? '', fallback[1] ?? '', fallback[2] ?? '', fallback[3] ?? ''];
+}
 
 export function cleanNoteText(text: string, prefix?: string): string {
   if (!text) return '';
