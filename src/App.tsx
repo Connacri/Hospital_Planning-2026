@@ -338,7 +338,7 @@ export default function App() {
     objectBoxStore.setValidationStatus(next, true);
   };
   const [showOfficialStamp, setShowOfficialStamp] = useState(false);
-  const [showQrCode, setShowQrCode] = useState(true);
+  const [showQrCode, setShowQrCode] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [exportProgress, setExportProgress] = useState({ current: 0, total: 0 });
   const [isCreateMonthModalOpen, setIsCreateMonthModalOpen] = useState(false);

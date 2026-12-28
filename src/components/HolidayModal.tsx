@@ -106,7 +106,7 @@ export const HolidayModal: React.FC<HolidayModalProps> = ({
                 >
                   <span className="tabular-nums leading-none">{col.day}</span>
                   <span className="text-[9px] font-medium opacity-80 leading-none mt-0.5">
-                    {isHoliday ? 'FÉRIÉ' : col.dow}
+                    {isHoliday ? 'FER' : col.dow}
                   </span>
                 </button>
               );

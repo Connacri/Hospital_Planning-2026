@@ -21,7 +21,7 @@ import {
   getColumnWidths,
 } from '../db/objectboxEngine';
 import { EditableText } from './EditableText';
-import { OfficialHospitalStamp, OfficialHospitalQrCode } from './OfficialStampAndQr';
+import { OfficialHospitalStamp } from './OfficialStampAndQr';
 import { ValidationStatus } from './DocumentValidationModal';
 import hospitalLogo from '../assets/images/eh_ain_el_turck_logo.png';
 
@@ -463,17 +463,9 @@ const OfficialPortraitFooter: React.FC<{
         </div>
       )}
 
-      {/* Date row with QR Code placed directly under the table */}
-      <div className={`flex items-end justify-between ${compact ? 'mb-0.5' : 'mb-1'}`}>
-        <div>
-          {showQrCode && (
-            <OfficialHospitalQrCode
-              status={validationStatus}
-              monthName={config.guardMonthName || "Mois d'Octobre 2026"}
-            />
-          )}
-        </div>
-        <div className="text-right text-[12.5px] font-semibold pr-2">
+      {/* Date row placed directly under the table, flush with the table right edge */}
+      <div className={`w-full flex items-end justify-end ${compact ? 'mb-0.5' : 'mb-1'}`}>
+        <div className="text-right text-[12.5px] font-semibold whitespace-nowrap">
           <EditableText
             value={config.cityDatePortrait}
             readOnly={readOnly}

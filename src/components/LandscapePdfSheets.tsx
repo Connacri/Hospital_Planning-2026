@@ -21,7 +21,7 @@ import {
   isStaffOnLeaveOnDay,
 } from '../db/objectboxEngine';
 import { EditableText } from './EditableText';
-import { OfficialHospitalStamp, OfficialHospitalQrCode } from './OfficialStampAndQr';
+import { OfficialHospitalStamp } from './OfficialStampAndQr';
 import { ValidationStatus } from './DocumentValidationModal';
 import hospitalLogo from '../assets/images/eh_ain_el_turck_logo.png';
 
@@ -249,17 +249,9 @@ export const OfficialLandscapeTableUnderbar: React.FC<{
 
   return (
     <div className="font-pdf text-black mt-1.5 pt-0.5">
-      {/* Legend Row + QR Code + Fait à Aïn el Türck (placé JUSTE sous le tableau) */}
-      <div className="flex items-center justify-between text-[11.5px] sm:text-[12px] font-medium">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-          {showQrCode && (
-            <div className="mr-1.5">
-              <OfficialHospitalQrCode
-                status={validationStatus}
-                monthName={config.guardMonthName || "Mois d'Octobre 2026"}
-              />
-            </div>
-          )}
+      {/* Legend Row + Fait à Aïn el Türck (placé JUSTE sous le tableau) */}
+      <div className="w-full flex items-start justify-between gap-3 text-[11.5px] sm:text-[12px] font-medium">
+        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
           {config.legendItems.map((item, idx) => (
             <EditableText
               key={idx}
@@ -291,7 +283,7 @@ export const OfficialLandscapeTableUnderbar: React.FC<{
             </button>
           )}
         </div>
-        <div className="shrink-0 pl-3 text-right font-semibold text-[12px]">
+        <div className="shrink-0 pl-3 text-right font-semibold text-[12px] whitespace-nowrap">
           <EditableText
             value={config.cityDateLandscape}
             readOnly={readOnly}
@@ -585,10 +577,10 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
               <th
                 key={col.day}
                 className={`group/th border font-bold px-0.5 relative text-white ${
-                  col.isBlackColumn
-                    ? 'bg-black text-white border-black'
-                    : col.isHoliday
-                      ? 'bg-[#8B1E1E] text-white border-[#701515]'
+                  col.isHoliday
+                    ? 'bg-red-600 text-white border-red-700'
+                    : col.isBlackColumn
+                      ? 'bg-black text-white border-black'
                       : 'bg-[#3D3D3D] text-white border-[#555555]'
                 }`}
               >
@@ -597,7 +589,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                 </div>
                 <div className="text-[10.5px] leading-none mt-0.5 text-white font-bold">
                   {col.isHoliday ? (
-                    <span className="font-bold text-yellow-300 tracking-tight">FÉRIÉ</span>
+                    <span className="font-bold text-white tracking-tight">FER</span>
                   ) : (
                     <EditableText
                       value={col.dow}
@@ -774,8 +766,8 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
 
                   // Standard Day Cell
                   const cellVal = staff.dailyActivity[col.day] ?? 'N';
-                  const isBlack = col.isBlackColumn;
-                  const isHoliday = !!col.isHoliday && !isBlack;
+                  const isHoliday = !!col.isHoliday;
+                  const isBlack = col.isBlackColumn && !isHoliday;
                   const isFerie = cellVal === 'F';
                   const isConge = cellVal === 'C' || cellVal === 'CA';
                   const isLeave = isStaffOnLeaveOnDay(staff, col.day).onLeave;
@@ -785,20 +777,18 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
 
                   const dayCellBg = isBlack
                     ? 'bg-black text-white border-[#222222] print:bg-black print:text-white'
-                    : isCellConflicted
-                      ? 'bg-amber-100 text-amber-950 border-amber-400 font-bold ring-1 ring-amber-400'
-                      : isFerie
-                        ? 'bg-red-50 text-red-900 border-red-300 font-bold'
+                    : isHoliday || isFerie
+                      ? 'bg-red-600 text-white border-red-700 font-bold print:bg-red-600 print:text-white'
+                      : isCellConflicted
+                        ? 'bg-amber-100 text-amber-950 border-amber-400 font-bold ring-1 ring-amber-400'
                         : isConge
                           ? 'bg-amber-50 text-amber-900 border-[#CCCCCC] font-bold'
-                          : isHoliday
-                            ? 'bg-red-50 text-red-950 border-red-300'
-                            : 'bg-white text-black border-[#CCCCCC]';
+                          : 'bg-white text-black border-[#CCCCCC]';
 
                   const dayCellTextClass = isBlack
                     ? 'font-bold text-white print:text-white'
-                    : isFerie
-                      ? 'font-bold text-red-700'
+                    : isHoliday || isFerie
+                      ? 'font-bold text-white print:text-white'
                       : isConge
                         ? 'font-bold text-amber-800'
                         : '';
@@ -849,8 +839,8 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                         className={`border cursor-crosshair px-0.5 transition-transform active:scale-95 ${dayCellBg} ${
                           isBlack
                             ? 'hover:bg-neutral-800'
-                            : isHoliday
-                              ? 'hover:bg-red-100'
+                            : isHoliday || isFerie
+                              ? 'hover:bg-red-700'
                               : 'hover:bg-amber-100'
                         }`}
                       >
@@ -882,7 +872,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
                         <div className="flex items-center justify-center gap-0.5">
                           <EditableText
                             value={cellVal}
-                            darkSurface={isBlack}
+                            darkSurface={isBlack || isHoliday || isFerie}
                             readOnly={readOnly}
                             className={dayCellTextClass}
                             onChange={(v) => onUpdateStaffDayCell(staff.id, col.day, v)}

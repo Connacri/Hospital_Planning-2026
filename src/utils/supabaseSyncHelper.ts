@@ -427,6 +427,52 @@ function formatSupabaseError(table: string, error: { message?: string; code?: st
   return `Supabase ${table}${code}: ${error.message || 'Erreur inconnue'}`;
 }
 
+function extractMissingColumnFromPGRST204(
+  error: { code?: string; message?: string } | null
+): string | null {
+  if (!error || error.code !== 'PGRST204' || !error.message) return null;
+  const match = error.message.match(/Could not find the '([^']+)' column/i);
+  return match ? match[1] : null;
+}
+
+async function upsertWithSchemaFallback(
+  client: SupabaseClient,
+  table: string,
+  payload: Record<string, unknown> | Record<string, unknown>[],
+  onConflict: string,
+  protectedColumns: string[] = ['id']
+): Promise<{ message?: string; code?: string; details?: string } | null> {
+  const isArray = Array.isArray(payload);
+  let working: Record<string, unknown>[] = isArray
+    ? payload.map((row) => ({ ...row }))
+    : [{ ...payload }];
+  const stripped = new Set<string>();
+
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const body = isArray ? working : working[0];
+    const { error } = await client.from(table).upsert(body, { onConflict });
+    if (!error) return null;
+
+    const missingCol = extractMissingColumnFromPGRST204(error);
+    if (!missingCol || protectedColumns.includes(missingCol) || stripped.has(missingCol)) {
+      return error;
+    }
+
+    const hadCol = working.some((row) => Object.prototype.hasOwnProperty.call(row, missingCol));
+    if (!hadCol) return error;
+
+    stripped.add(missingCol);
+    console.warn(`[Supabase Schema Fallback] Colonne optionnelle « ${missingCol} » absente sur « ${table} » — ignorée.`);
+    working = working.map((row) => {
+      const next = { ...row };
+      delete next[missingCol];
+      return next;
+    });
+  }
+
+  return { code: 'PGRST204', message: `Trop de colonnes manquantes dans le schéma de « ${table} ».` };
+}
+
 // =====================================================================
 // File d'écriture séquentielle directe vers Supabase (anti-conflits)
 // =====================================================================
@@ -529,9 +575,13 @@ export function pushFullStateToSupabase(
         updated_at: now,
       };
 
-      const { error: snapErr } = await client
-        .from(cfg.tableNameSnapshots)
-        .upsert(snapshotPayload, { onConflict: 'id' });
+      const snapErr = await upsertWithSchemaFallback(
+        client,
+        cfg.tableNameSnapshots,
+        snapshotPayload,
+        'id',
+        ['id', 'snapshot_data']
+      );
       if (snapErr) {
         throw new Error(formatSupabaseError(cfg.tableNameSnapshots, snapErr));
       }
@@ -569,9 +619,13 @@ export function pushFullStateToSupabase(
         updated_at: now,
       };
 
-      const { error: cfgErr } = await client
-        .from(cfg.tableNameConfig)
-        .upsert(configPayload, { onConflict: 'id' });
+      const cfgErr = await upsertWithSchemaFallback(
+        client,
+        cfg.tableNameConfig,
+        configPayload,
+        'id',
+        ['id']
+      );
       if (cfgErr) {
         throw new Error(formatSupabaseError(cfg.tableNameConfig, cfgErr));
       }
@@ -595,9 +649,13 @@ export function pushFullStateToSupabase(
       }));
 
       if (staffRows.length > 0) {
-        const { error: staffErr } = await client
-          .from(cfg.tableNameStaff)
-          .upsert(staffRows, { onConflict: 'id' });
+        const staffErr = await upsertWithSchemaFallback(
+          client,
+          cfg.tableNameStaff,
+          staffRows,
+          'id',
+          ['id']
+        );
         if (staffErr) {
           throw new Error(formatSupabaseError(cfg.tableNameStaff, staffErr));
         }

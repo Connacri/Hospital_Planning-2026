@@ -632,6 +632,27 @@ async function renderSheetAsEditableVectorPdf(
     }
   }
 
+  // Zone d'impression réelle (respecte strictement les marges CSS / padding 1.27cm de la feuille A4)
+  const sheetStyle = window.getComputedStyle(sheetEl);
+  const printLeftMm = Math.max(0, (parseFloat(sheetStyle.paddingLeft || '0') || 0) * scaleX);
+  const printRightMm = Math.min(
+    pageWidthMm,
+    pageWidthMm - Math.max(0, (parseFloat(sheetStyle.paddingRight || '0') || 0) * scaleX)
+  );
+  const printTopMm = Math.max(0, (parseFloat(sheetStyle.paddingTop || '0') || 0) * scaleY);
+  const printBottomMm = Math.min(
+    pageHeightMm,
+    pageHeightMm - Math.max(0, (parseFloat(sheetStyle.paddingBottom || '0') || 0) * scaleY)
+  );
+
+  // Calcule la fin horizontale réelle du tableau principal s'il est présent dans la zone d'impression
+  const mainTable = sheetEl.querySelector<HTMLTableElement>('table');
+  const mainTableRect = mainTable ? mainTable.getBoundingClientRect() : null;
+  const tableRightMm =
+    mainTableRect && mainTableRect.width > 10
+      ? Math.min(printRightMm, toX(mainTableRect.right))
+      : printRightMm;
+
   // 3. Texte natif PDF (100% sélectionnable, vectoriel et modifiable dans Word, Acrobat, LibreOffice, etc.)
   pdf.setFont('helvetica', 'normal');
 
@@ -640,14 +661,17 @@ async function renderSheetAsEditableVectorPdf(
     rect: DOMRect,
     style: CSSStyleDeclaration,
     opacity: number,
-    explicitAlign?: 'left' | 'center' | 'right'
+    explicitAlign?: 'left' | 'center' | 'right',
+    maxRightBoundMm: number = printRightMm,
+    maxLeftBoundMm: number = printLeftMm,
+    clampToCell: boolean = false
   ) => {
     const cleaned = normalizePdfText(rawText).trim();
     if (!cleaned) return;
 
     const fontSizePx = parseFloat(style.fontSize || '12') || 12;
     const fontSizeMm = fontSizePx * mmPerPx;
-    const fontSizePt = Math.max(4.5, fontSizeMm * PT_PER_MM);
+    let fontSizePt = Math.max(4.5, fontSizeMm * PT_PER_MM);
     const textColorParsed = parseCssColor(style.color) || { r: 0, g: 0, b: 0, a: 1 };
     const textColor = blendOverWhite(textColorParsed, opacity);
 
@@ -686,22 +710,45 @@ async function renderSheetAsEditableVectorPdf(
     pdf.setFontSize(fontSizePt);
     pdf.setTextColor(textColor.r, textColor.g, textColor.b);
 
-    // Centre verticalement la ligne sur sa boîte mesurée (baseline Helvetica ~ +0.34 * capHeight/fontSize)
-    const centerY = toY(rect.top + rect.height / 2);
-    const baselineY = centerY + (fontSizePt / PT_PER_MM) * 0.33;
-
     const align: 'left' | 'center' | 'right' = explicitAlign || 'left';
     let x = toX(rect.left);
+    let maxWidthMm = Math.max(1, maxRightBoundMm - maxLeftBoundMm);
+
     if (align === 'center') {
-      x = toX(rect.left + rect.width / 2);
+      x = Math.min(maxRightBoundMm, Math.max(maxLeftBoundMm, toX(rect.left + rect.width / 2)));
+      maxWidthMm = Math.max(1, 2 * Math.min(x - maxLeftBoundMm, maxRightBoundMm - x));
     } else if (align === 'right') {
-      x = toX(rect.right);
+      // Aligne exactement sur le bord droit du texte (ou de la fin horizontale du tableau / zone d'impression)
+      x = Math.min(maxRightBoundMm, Math.max(maxLeftBoundMm, toX(rect.right)));
+      maxWidthMm = Math.max(1, x - maxLeftBoundMm);
+    } else {
+      x = Math.max(maxLeftBoundMm, Math.min(maxRightBoundMm, toX(rect.left)));
+      maxWidthMm = Math.max(1, maxRightBoundMm - x);
     }
+
+    // Réduit légèrement la taille Helvetica uniquement si le texte dépasse sa cellule ou la zone d'impression
+    const renderedWidthMm = pdf.getTextWidth(pdfSafe);
+    if ((clampToCell || renderedWidthMm > maxWidthMm) && renderedWidthMm > maxWidthMm) {
+      const ratio = Math.max(0.55, maxWidthMm / renderedWidthMm);
+      fontSizePt = Math.max(4.5, fontSizePt * ratio);
+      pdf.setFontSize(fontSizePt);
+    }
+
+    // Centre verticalement la ligne sur sa boîte mesurée (baseline Helvetica ~ +0.33 * fontSize)
+    const centerY = Math.min(printBottomMm, Math.max(printTopMm, toY(rect.top + rect.height / 2)));
+    const baselineY = centerY + (fontSizePt / PT_PER_MM) * 0.33;
 
     pdf.text(pdfSafe, x, baselineY, {
       align,
       baseline: 'alphabetic',
     });
+  };
+
+  const resolveAlign = (textAlign: string): 'left' | 'center' | 'right' => {
+    const normalized = (textAlign || '').trim().toLowerCase();
+    if (normalized === 'center') return 'center';
+    if (normalized === 'right' || normalized === 'end') return 'right';
+    return 'left';
   };
 
   // Parcours des champs <input> / <textarea> visibles s'il y en a en cours d'édition
@@ -714,10 +761,16 @@ async function renderSheetAsEditableVectorPdf(
     if (rect.width < 1 || rect.height < 1) continue;
     const style = window.getComputedStyle(input);
     const opacity = getEffectiveOpacity(input, sheetEl);
-    const alignRaw = style.textAlign;
-    const align: 'left' | 'center' | 'right' =
-      alignRaw === 'center' ? 'center' : alignRaw === 'right' || alignRaw === 'end' ? 'right' : 'left';
-    drawTextLine(val, rect, style, opacity, align);
+    const align = resolveAlign(style.textAlign);
+    const cellEl = input.closest('td, th');
+    const cellRect = cellEl ? cellEl.getBoundingClientRect() : null;
+    const leftBound = cellRect ? Math.max(printLeftMm, toX(cellRect.left) + 0.3) : printLeftMm;
+    const rightBound = cellRect
+      ? Math.min(printRightMm, toX(cellRect.right) - 0.3)
+      : align === 'right'
+        ? tableRightMm
+        : printRightMm;
+    drawTextLine(val, rect, style, opacity, align, rightBound, leftBound, Boolean(cellRect));
   }
 
   // Parcours de tous les nœuds texte via TreeWalker
@@ -741,6 +794,15 @@ async function renderSheetAsEditableVectorPdf(
 
     const style = window.getComputedStyle(parent);
     const opacity = getEffectiveOpacity(parent, sheetEl);
+    const align = resolveAlign(style.textAlign);
+    const cellEl = parent.closest('td, th');
+    const cellRect = cellEl ? cellEl.getBoundingClientRect() : null;
+    const leftBound = cellRect ? Math.max(printLeftMm, toX(cellRect.left) + 0.25) : printLeftMm;
+    const rightBound = cellRect
+      ? Math.min(printRightMm, toX(cellRect.right) - 0.25)
+      : align === 'right'
+        ? tableRightMm
+        : printRightMm;
     const lines = extractTextLines(textNode);
 
     for (const line of lines) {
@@ -750,8 +812,7 @@ async function renderSheetAsEditableVectorPdf(
       const h = toH(line.rect.height);
       if (x + w < -1 || y + h < -1 || x > pageWidthMm + 1 || y > pageHeightMm + 1) continue;
 
-      // Utilise la position réelle mesurée par Range.getClientRects() (gauche exacte = rendu fidèle)
-      drawTextLine(line.text, line.rect, style, opacity, 'left');
+      drawTextLine(line.text, line.rect, style, opacity, align, rightBound, leftBound, Boolean(cellRect));
     }
   }
 }

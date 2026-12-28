@@ -144,6 +144,9 @@ CREATE TABLE IF NOT EXISTS public.${config.tableNameSnapshots || 'objectbox_sync
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
+ALTER TABLE public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'}
+    ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 7,
+    ADD COLUMN IF NOT EXISTS staff_count INT NOT NULL DEFAULT 0;
 
 -- 4. Table des congés du personnel
 CREATE TABLE IF NOT EXISTS public.${config.tableNameLeaves || 'staff_leaves'} (
