@@ -52,15 +52,15 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
   staffCount,
 }) => {
   return (
-    <aside className="no-print w-full lg:w-[82px] bg-[#1A1C29] m-2 sm:m-3 lg:m-4 rounded-[26px] sm:rounded-[32px] p-3 sm:py-5 flex lg:flex-col items-center justify-between shrink-0 shadow-2xl border border-white/5 select-none z-30">
+    <aside className="no-print w-auto lg:w-[82px] max-w-full bg-[#1A1C29] m-2 sm:m-3 lg:m-4 rounded-[22px] sm:rounded-[32px] p-2 sm:p-3 lg:py-5 flex lg:flex-col items-center justify-between gap-2 shrink-0 shadow-2xl border border-white/5 select-none z-30 overflow-hidden">
       
       {/* Top Brand Official Hospital Logo */}
-      <div className="flex lg:flex-col items-center gap-3">
+      <div className="flex lg:flex-col items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
           title="Accueil Dashboard Médical — E.H. Aïn El Türck"
-          className="group relative w-12 h-12 rounded-2xl bg-white p-1 hover:bg-slate-50 border border-white/20 flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 overflow-hidden"
+          className="group relative w-9 h-9 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-white p-1 hover:bg-slate-50 border border-white/20 flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 overflow-hidden shrink-0"
         >
           <img
             src={hospitalLogo}
@@ -73,21 +73,21 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
         <div className="hidden lg:block w-7 h-[1px] bg-white/10 my-1" />
       </div>
 
-      {/* Main Navigation Icons */}
-      <nav className="flex lg:flex-col items-center gap-2 sm:gap-3">
+      {/* Main Navigation Icons (scrollable horizontally on mobile so nothing ever overflows) */}
+      <nav className="flex lg:flex-col items-center gap-1 sm:gap-2 lg:gap-3 flex-1 lg:flex-none min-w-0 max-w-full overflow-x-auto lg:overflow-visible px-0.5 py-0.5 justify-start sm:justify-center">
         
         {/* 1. Dashboard (Vue d'ensemble prototype) */}
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
           title="Tableau de bord (Vue d'ensemble)"
-          className={`relative group w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+          className={`relative group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full flex items-center justify-center transition-all ${
             activeTab === 'dashboard'
               ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold scale-105'
               : 'text-slate-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <LayoutGrid className="w-5 h-5" />
+          <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5" />
           {activeTab === 'dashboard' && (
             <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
           )}
@@ -98,13 +98,13 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={() => onSelectTab('documents')}
           title="Tableaux d'Activité & Plannings PDF A4"
-          className={`relative group w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+          className={`relative group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full flex items-center justify-center transition-all ${
             activeTab === 'documents'
               ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold scale-105'
               : 'text-slate-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <FileSpreadsheet className="w-5 h-5" />
+          <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
           {activeTab === 'documents' && (
             <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
           )}
@@ -115,13 +115,13 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={() => onSelectTab('staff')}
           title={`Personnel Hospitalier (${staffCount} membres)`}
-          className={`relative group w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+          className={`relative group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full flex items-center justify-center transition-all ${
             activeTab === 'staff'
               ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold scale-105'
               : 'text-slate-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Users className="w-5 h-5" />
+          <Users className="w-4 h-4 sm:w-5 sm:h-5" />
           {activeTab === 'staff' && (
             <span className="hidden lg:block absolute -right-2 top-1/2 -translate-y-1/2 w-1.5 h-4 bg-[#FF758F] rounded-l-full shadow-sm" />
           )}
@@ -132,9 +132,9 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={onOpenCreateMonth}
           title="Changer de mois ou créer un nouveau mois"
-          className="group w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
+          className="group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
         >
-          <Calendar className="w-5 h-5" />
+          <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         {/* 5. Activité & Statistiques de Gardes */}
@@ -142,9 +142,9 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={onOpenGuardStats}
           title="Statistiques de gardes & rotations"
-          className="group w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
+          className="group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
         >
-          <Activity className="w-5 h-5" />
+          <Activity className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         {/* 6. Alertes & Normes */}
@@ -152,9 +152,9 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={onOpenRegulatoryAlerts}
           title="Alertes réglementaires hospitalières"
-          className="group w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
+          className="group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center transition-all"
         >
-          <ShieldCheck className="w-5 h-5" />
+          <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
         {/* 7. Réglage en direct des largeurs de colonnes PDF */}
@@ -162,49 +162,35 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
           type="button"
           onClick={onOpenColumnWidths}
           title="Régler les largeurs des colonnes (Nom, Grade, Équipe, etc.)"
-          className="group w-11 h-11 rounded-full text-amber-400/90 hover:text-amber-300 hover:bg-amber-400/10 flex items-center justify-center transition-all"
+          className="group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full text-amber-400/90 hover:text-amber-300 hover:bg-amber-400/10 flex items-center justify-center transition-all"
         >
-          <SlidersHorizontal className="w-5 h-5" />
+          <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
-        {/* 8. Cloud & Base de Données */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('supabase')}
-          title="Synchronisation Supabase Cloud"
-          className={`hidden lg:flex relative group w-11 h-11 rounded-full items-center justify-center transition-all ${
-            activeTab === 'supabase'
-              ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <Cloud className="w-5 h-5" />
-        </button>
-
-        {/* 9. ObjectBox Studio */}
+        {/* 8. ObjectBox Studio */}
         <button
           type="button"
           onClick={() => onSelectTab('objectbox')}
           title="Moteur ObjectBox Réactif"
-          className={`hidden lg:flex relative group w-11 h-11 rounded-full items-center justify-center transition-all ${
+          className={`relative group w-9 h-9 sm:w-11 sm:h-11 shrink-0 rounded-full flex items-center justify-center transition-all ${
             activeTab === 'objectbox'
               ? 'bg-[#FFB3BA] text-[#9F1239] shadow-lg font-bold'
               : 'text-slate-400 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Database className="w-5 h-5" />
+          <Database className="w-4 h-4 sm:w-5 sm:h-5" />
         </button>
 
       </nav>
 
       {/* Bottom Profile & Actions */}
-      <div className="flex lg:flex-col items-center gap-3">
+      <div className="flex lg:flex-col items-center gap-1.5 sm:gap-3 shrink-0">
         {/* Language switch */}
         <button
           type="button"
           onClick={onToggleLocale}
           title={`Langue: ${locale.toUpperCase()} (Cliquer pour changer)`}
-          className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-slate-300 text-[10px] font-bold flex items-center justify-center border border-white/10 transition-colors"
+          className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/5 hover:bg-white/10 text-slate-300 text-[9.5px] sm:text-[10px] font-bold flex items-center justify-center border border-white/10 transition-colors shrink-0"
         >
           {locale.toUpperCase()}
         </button>
@@ -212,7 +198,7 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
         {/* Doctor Chief Avatar (From prototype) */}
         <div
           onClick={onOpenServiceSettings}
-          className="cursor-pointer relative group w-10 h-10 rounded-full overflow-hidden ring-2 ring-rose-400/60 hover:ring-rose-300 shadow-md transition-all hover:scale-105"
+          className="cursor-pointer relative group w-8 h-8 sm:w-10 sm:h-10 rounded-full overflow-hidden ring-2 ring-rose-400/60 hover:ring-rose-300 shadow-md transition-all hover:scale-105 shrink-0"
           title="Dr. Medjber Tami · Médecin Chef en Rhumatologie"
         >
           <img
@@ -225,7 +211,7 @@ export const ModernAppSidebar: React.FC<ModernAppSidebarProps> = ({
               e.currentTarget.src = FALLBACK_AVATAR;
             }}
           />
-          <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 rounded-full ring-2 ring-[#1A1C29]" />
+          <span className="absolute bottom-0 right-0 w-2 h-2 sm:w-2.5 sm:h-2.5 bg-emerald-400 rounded-full ring-2 ring-[#1A1C29]" />
         </div>
       </div>
 

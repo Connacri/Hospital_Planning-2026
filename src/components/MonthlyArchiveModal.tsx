@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Archive,
@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  objectBoxStore,
   HospitalDocumentConfig,
   StaffEntity,
 } from '../db/objectboxEngine';
@@ -34,8 +35,6 @@ interface MonthlyArchiveModalProps {
   onDuplicateNextMonth: (nextMonthName: string) => void;
 }
 
-const ARCHIVES_STORAGE_KEY = 'eh_ain_el_turck_monthly_archives';
-
 export const MonthlyArchiveModal: React.FC<MonthlyArchiveModalProps> = ({
   isOpen,
   onClose,
@@ -44,27 +43,27 @@ export const MonthlyArchiveModal: React.FC<MonthlyArchiveModalProps> = ({
   onLoadArchive,
   onDuplicateNextMonth,
 }) => {
-  const [archives, setArchives] = useState<MonthlyArchiveRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(ARCHIVES_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [archives, setArchives] = useState<MonthlyArchiveRecord[]>(
+    () => objectBoxStore.getMonthlyArchives() as MonthlyArchiveRecord[]
+  );
 
   const [archiveName, setArchiveName] = useState(
     currentConfig.guardMonthName || "Mois d'Octobre 2026"
   );
   const [nextMonthInput, setNextMonthInput] = useState("Novembre 2026");
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setArchives(objectBoxStore.getMonthlyArchives() as MonthlyArchiveRecord[]);
+    return objectBoxStore.subscribe(() => {
+      setArchives(objectBoxStore.getMonthlyArchives() as MonthlyArchiveRecord[]);
+    });
+  }, [isOpen]);
+
   const saveArchives = (updated: MonthlyArchiveRecord[]) => {
     setArchives(updated);
-    try {
-      localStorage.setItem(ARCHIVES_STORAGE_KEY, JSON.stringify(updated));
-    } catch (err) {
-      console.error('Failed to save archives', err);
-    }
+    // Persistance directe vers Supabase via l'abonnement réactif du store (zéro localStorage)
+    objectBoxStore.setMonthlyArchives(updated, true);
   };
 
   const handleSaveCurrentArchive = () => {

@@ -1,157 +1,90 @@
 /**
- * Gestionnaire d'intégrité de la base de données et synchronisation disque Windows
+ * Gestionnaire d'intégrité de la base de données (Mode Supabase Unique)
  * Établissement Hospitalier d'Aïn El Türck — Dr. Medjber Tami
- * 
- * Assure la triple persistance :
- * 1. LocalStorage + Clé miroir de secours
- * 2. IndexedDB persistant (haute capacité)
- * 3. Sauvegarde physique sur disque dur via l'exécutable natif Windows (/api/backup)
+ *
+ * Toutes les bases locales (LocalStorage, Miroir, IndexedDB, disque Windows)
+ * ont été supprimées pour éviter tout conflit de synchronisation.
+ * Supabase PostgreSQL + Realtime constitue l'unique source de vérité.
  */
 
 import { ObjectBoxDatabaseSnapshot, createOctober2026Snapshot } from './objectboxEngine';
 
-const IDB_NAME = 'EH_AinElTurck_HospitalDB_v1';
-const IDB_STORE = 'database_snapshots';
-const MIRROR_KEY = 'eh_ain_el_turck_objectbox_backup_mirror_v7';
+const LEGACY_LOCAL_DB_KEYS = [
+  'eh_ain_el_turck_objectbox_store_v1',
+  'eh_ain_el_turck_objectbox_store_v2',
+  'eh_ain_el_turck_objectbox_store_v3',
+  'eh_ain_el_turck_objectbox_store_v4',
+  'eh_ain_el_turck_objectbox_store_v5',
+  'eh_ain_el_turck_objectbox_store_v6',
+  'eh_ain_el_turck_objectbox_store_v7',
+  'eh_ain_el_turck_objectbox_backup_mirror_v7',
+  'eh_ain_el_turck_global_leaves_v1',
+  'eh_ain_el_turck_month_history_v1',
+  'eh_ain_el_turck_month_history_v2',
+  'eh_ain_el_turck_month_history_v3',
+  'eh_ain_el_turck_monthly_archives',
+  'eh_ain_el_turck_validation_status_v1',
+  'eh_ain_el_turck_supabase_pending_v1',
+];
 
-// --- 1. PERSISTANCE INDEXEDDB ---
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      return reject(new Error('IndexedDB non disponible'));
-    }
-    const request = window.indexedDB.open(IDB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+const LEGACY_IDB_NAME = 'EH_AinElTurck_HospitalDB_v1';
+
+/**
+ * Supprime définitivement toute ancienne base de données locale du navigateur
+ * (en conservant uniquement les paramètres de connexion Supabase).
+ */
+export function purgeAllLegacyLocalDb(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.localStorage) {
+      for (const key of LEGACY_LOCAL_DB_KEYS) {
+        window.localStorage.removeItem(key);
       }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+    }
+  } catch {
+    // ignore storage access errors
+  }
+
+  try {
+    if (window.indexedDB && typeof window.indexedDB.deleteDatabase === 'function') {
+      window.indexedDB.deleteDatabase(LEGACY_IDB_NAME);
+    }
+  } catch {
+    // ignore IndexedDB access errors
+  }
 }
 
-export async function saveToIndexedDB(snapshot: ObjectBoxDatabaseSnapshot): Promise<boolean> {
-  try {
-    const db = await openDatabase();
-    return new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
-      store.put({ key: 'active_snapshot', data: snapshot, savedAt: new Date().toISOString() });
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
-    });
-  } catch {
-    return false;
-  }
+// No-op stubs kept strictly for module compatibility — zero local DB writes.
+export async function saveToIndexedDB(_snapshot: ObjectBoxDatabaseSnapshot): Promise<boolean> {
+  return false;
 }
 
 export async function loadFromIndexedDB(): Promise<ObjectBoxDatabaseSnapshot | null> {
-  try {
-    const db = await openDatabase();
-    return new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.get('active_snapshot');
-      req.onsuccess = () => {
-        db.close();
-        if (req.result && req.result.data) {
-          resolve(req.result.data as ObjectBoxDatabaseSnapshot);
-        } else {
-          resolve(null);
-        }
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
-    });
-  } catch {
-    return null;
-  }
-}
-
-// --- 2. SYNCHRONISATION DISQUE PHYSIQUE WINDOWS ---
-export async function syncWithWindowsLauncherDisk(snapshot: ObjectBoxDatabaseSnapshot): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  try {
-    // Si l'application tourne via le lanceur natif Windows sur 127.0.0.1 ou localhost
-    const isLocalhost =
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname === 'localhost';
-
-    if (!isLocalhost) return false;
-
-    const res = await fetch('/api/backup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(snapshot),
-    });
-    return res.ok;
-  } catch {
-    // Silencieux si hors contexte de l'exécutable
-    return false;
-  }
-}
-
-export async function fetchWindowsDiskBackup(): Promise<ObjectBoxDatabaseSnapshot | null> {
-  if (typeof window === 'undefined') return null;
-  try {
-    const isLocalhost =
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname === 'localhost';
-
-    if (!isLocalhost) return null;
-
-    const res = await fetch('/api/backup');
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data && data.config && Array.isArray(data.staffBox)) {
-      return data as ObjectBoxDatabaseSnapshot;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-// --- 3. CLÉ MIROIR SYNCHRONE ---
-export function saveMirrorBackup(snapshot: ObjectBoxDatabaseSnapshot): void {
-  try {
-    localStorage.setItem(MIRROR_KEY, JSON.stringify(snapshot));
-  } catch {
-    // ignore
-  }
-}
-
-export function loadMirrorBackup(): ObjectBoxDatabaseSnapshot | null {
-  try {
-    const raw = localStorage.getItem(MIRROR_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.config && Array.isArray(parsed.staffBox)) {
-        return parsed as ObjectBoxDatabaseSnapshot;
-      }
-    }
-  } catch {
-    // ignore
-  }
   return null;
 }
 
-// --- 4. CONTRÔLE D'INTÉGRITÉ ET AUTO-RÉPARATION ---
+export async function syncWithWindowsLauncherDisk(_snapshot: ObjectBoxDatabaseSnapshot): Promise<boolean> {
+  return false;
+}
+
+export async function fetchWindowsDiskBackup(): Promise<ObjectBoxDatabaseSnapshot | null> {
+  return null;
+}
+
+export function saveMirrorBackup(_snapshot: ObjectBoxDatabaseSnapshot): void {
+  // Désactivé : stockage exclusif Supabase
+}
+
+export function loadMirrorBackup(): ObjectBoxDatabaseSnapshot | null {
+  return null;
+}
+
 export interface DatabaseIntegrityReport {
   isHealthy: boolean;
   staffCount: number;
   monthName: string;
   storageLayers: {
+    supabaseOnly: boolean;
     localStorage: boolean;
     mirrorKey: boolean;
     indexedDbAvailable: boolean;
@@ -164,7 +97,7 @@ export function auditAndRepairSnapshot(
   snapshot: ObjectBoxDatabaseSnapshot
 ): { snapshot: ObjectBoxDatabaseSnapshot; report: DatabaseIntegrityReport } {
   const repairedIssues: string[] = [];
-  let s = { ...snapshot };
+  const s = { ...snapshot };
 
   if (!s.config) {
     const baseline = createOctober2026Snapshot();
@@ -178,7 +111,6 @@ export function auditAndRepairSnapshot(
     repairedIssues.push("Liste du personnel restaurée depuis l'état officiel (34 agents)");
   }
 
-  // Vérifier et réparer chaque agent
   const validStaff = s.staffBox.map((staff, idx) => {
     let modified = false;
     const item = { ...staff };
@@ -207,29 +139,16 @@ export function auditAndRepairSnapshot(
 
   s.staffBox = validStaff;
 
-  // Contrôle des couches de stockage
-  let lsOk = false;
-  try {
-    localStorage.setItem('__health_test__', '1');
-    localStorage.removeItem('__health_test__');
-    lsOk = true;
-  } catch {
-    lsOk = false;
-  }
-
-  const isLocalhost =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
-
   const report: DatabaseIntegrityReport = {
     isHealthy: repairedIssues.length === 0,
     staffCount: s.staffBox.length,
     monthName: s.config.guardMonthName || 'Octobre 2026',
     storageLayers: {
-      localStorage: lsOk,
-      mirrorKey: typeof localStorage !== 'undefined' && !!localStorage.getItem(MIRROR_KEY),
-      indexedDbAvailable: typeof window !== 'undefined' && !!window.indexedDB,
-      windowsDiskAvailable: isLocalhost,
+      supabaseOnly: true,
+      localStorage: false,
+      mirrorKey: false,
+      indexedDbAvailable: false,
+      windowsDiskAvailable: false,
     },
     repairedIssues,
   };

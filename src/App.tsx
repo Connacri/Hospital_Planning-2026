@@ -50,8 +50,13 @@ import {
   CheckCircle2,
   Globe,
   Cloud,
+  CloudUpload,
+  CloudDownload,
+  RefreshCw,
   Filter,
   ShieldCheck,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   objectBoxStore,
@@ -104,72 +109,162 @@ import { translations, SupportedLocale } from './i18n/translations';
 import { ModernMedicalDashboard } from './components/ModernMedicalDashboard';
 import { ModernAppSidebar, ActiveTab } from './components/ModernAppSidebar';
 import { StaffLeaveAssignmentModal } from './components/StaffLeaveAssignmentModal';
-import { syncActiveMonthToSupabase } from './utils/supabaseSyncHelper';
+import {
+  pushFullStateToSupabase,
+  pullFullStateFromSupabase,
+  scheduleSupabaseSave,
+  startSupabaseRealtime,
+  stopSupabaseRealtime,
+  getSupabaseSyncStatus,
+  subscribeSupabaseSyncStatus,
+  isSupabaseConfigured,
+  SupabaseSyncStatus,
+} from './utils/supabaseSyncHelper';
+import {
+  LatestBackupWelcomeDialog,
+  LoadedBackupInfo,
+} from './components/LatestBackupWelcomeDialog';
 
 export default function App() {
   const [locale, setLocale] = useState<SupportedLocale>('fr');
   const t = translations[locale];
 
-  // ObjectBox Store Reactive State
+  // État réactif en mémoire (hydraté exclusivement depuis Supabase — zéro base locale)
   const [snapshot, setSnapshot] = useState(() => objectBoxStore.getSnapshot());
 
-  useEffect(() => {
-    let disposed = false;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let syncInFlight = false;
-    let syncAgain = false;
+  // État temps réel Supabase & Realtime WebSocket
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseSyncStatus>(() => getSupabaseSyncStatus());
+  const [isPullingSupabase, setIsPullingSupabase] = useState(false);
+  const [isWelcomeDialogOpen, setIsWelcomeDialogOpen] = useState(true);
+  const [welcomeSource, setWelcomeSource] = useState<'supabase' | 'unconfigured' | 'error'>(() =>
+    isSupabaseConfigured() ? 'supabase' : 'unconfigured'
+  );
+  const [welcomeSavedAt, setWelcomeSavedAt] = useState<string | null>(null);
+  const [welcomeError, setWelcomeError] = useState<string | null>(null);
 
-    const syncLatestSnapshot = async () => {
-      if (disposed) return;
-      if (syncInFlight) {
-        syncAgain = true;
+  useEffect(() => {
+    return subscribeSupabaseSyncStatus((next) => setSupabaseStatus(next));
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = objectBoxStore.subscribe(() => {
+      const latest = objectBoxStore.getSnapshot();
+      setSnapshot({ ...latest });
+
+      if (objectBoxStore.isRestoringFromCloud()) {
+        // Synchronise le statut de validation reçu depuis Supabase sans re-écrire
+        const restoredStatus = objectBoxStore.getValidationStatus() as ValidationStatus;
+        if (restoredStatus) setValidationStatusState(restoredStatus);
         return;
       }
 
-      syncInFlight = true;
-      try {
-        const result = await syncActiveMonthToSupabase(objectBoxStore.getSnapshot());
-        if (result.configured && !result.success) {
-          console.warn('[Supabase Auto Sync]', result.message);
-        }
-      } catch (error) {
-        console.warn('[Supabase Auto Sync]', error);
-      } finally {
-        syncInFlight = false;
-        if (syncAgain && !disposed) {
-          syncAgain = false;
-          void syncLatestSnapshot();
-        }
-      }
-    };
-
-    const scheduleSync = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        debounceTimer = null;
-        void syncLatestSnapshot();
-      }, 180);
-    };
-
-    const unsubscribe = objectBoxStore.subscribe(() => {
-      setSnapshot({ ...objectBoxStore.getSnapshot() });
-      scheduleSync();
+      // Persistance directe vers Supabase à chaque modification (avec anti-rebond séquentiel)
+      scheduleSupabaseSave(`Sauvegarde « ${latest.config.guardMonthName || 'planning'} »`);
     });
 
-    // Rattrape les éventuelles modifications locales faites hors connexion
-    // depuis la dernière session, dès l'ouverture de l'application.
-    void syncLatestSnapshot();
-
-    const handleOnline = () => void syncLatestSnapshot();
-    window.addEventListener('online', handleOnline);
-
     return () => {
-      disposed = true;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      window.removeEventListener('online', handleOnline);
       unsubscribe();
     };
   }, []);
+
+  // Au démarrage : chargement direct depuis Supabase + abonnement Realtime WebSocket
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!isSupabaseConfigured()) {
+      setWelcomeSource('unconfigured');
+      setWelcomeError(null);
+      return;
+    }
+
+    const bootstrapSupabase = async () => {
+      setIsPullingSupabase(true);
+      setWelcomeError(null);
+      try {
+        const result = await pullFullStateFromSupabase({ seedIfEmpty: true });
+        if (cancelled) return;
+        if (result.success) {
+          setWelcomeSource('supabase');
+          setWelcomeSavedAt(result.summary?.updatedAt || new Date().toISOString());
+          setWelcomeError(null);
+          showToast(
+            result.seeded
+              ? `Base Supabase initialisée : ${result.summary?.monthName || 'OK'}`
+              : `Chargé depuis Supabase : ${result.summary?.monthName || 'OK'}`
+          );
+        } else {
+          setWelcomeSource('error');
+          setWelcomeError(result.message);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setWelcomeSource('error');
+          setWelcomeError(err instanceof Error ? err.message : 'Erreur de connexion Supabase.');
+        }
+      } finally {
+        if (!cancelled) setIsPullingSupabase(false);
+      }
+
+      if (!cancelled) {
+        startSupabaseRealtime({
+          onRemoteUpdate: (res) => {
+            if (cancelled) return;
+            setWelcomeSource('supabase');
+            setWelcomeSavedAt(res.summary?.updatedAt || new Date().toISOString());
+            setWelcomeError(null);
+            showToast(`Mis à jour en temps réel depuis Supabase (${res.summary?.monthName || 'planning'})`);
+          },
+        });
+      }
+    };
+
+    void bootstrapSupabase();
+
+    const handleVisibilityRefresh = () => {
+      if (document.visibilityState === 'visible' && isSupabaseConfigured()) {
+        void pullFullStateFromSupabase({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityRefresh);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityRefresh);
+      stopSupabaseRealtime();
+    };
+  }, []);
+
+  const handleRetrySupabaseSave = async () => {
+    const result = await pushFullStateToSupabase(objectBoxStore.getSnapshot(), 'Nouvelle tentative d’envoi');
+    if (result.success) {
+      setWelcomeSource('supabase');
+      setWelcomeSavedAt(new Date().toISOString());
+      setWelcomeError(null);
+      showToast(result.message);
+    } else {
+      showToast(result.message);
+    }
+  };
+
+  const handlePullFromSupabase = async () => {
+    if (isPullingSupabase) return;
+    setIsPullingSupabase(true);
+    try {
+      const result = await pullFullStateFromSupabase();
+      if (result.success) {
+        setWelcomeSource('supabase');
+        setWelcomeSavedAt(result.summary?.updatedAt || new Date().toISOString());
+        setWelcomeError(null);
+        showToast(result.message);
+      } else {
+        setWelcomeSource(result.configured ? 'error' : 'unconfigured');
+        setWelcomeError(result.message);
+        showToast(result.message);
+      }
+    } finally {
+      setIsPullingSupabase(false);
+    }
+  };
 
   // Update HTML lang & dir attributes when locale changes
   useEffect(() => {
@@ -179,6 +274,32 @@ export default function App() {
 
   const config = snapshot.config;
   const staffList = snapshot.staffBox;
+
+  const welcomeBackupInfo: LoadedBackupInfo = useMemo(() => {
+    return {
+      source: welcomeSource,
+      realtimeConnected: supabaseStatus.realtimeConnected,
+      monthName: config.guardMonthName || 'Octobre 2026',
+      isModificatif: Boolean(config.isModificatif),
+      staffCount: staffList.length,
+      historyCount: objectBoxStore.getMonthHistory().length,
+      leavesCount: objectBoxStore.getAllStaffLeaves().length,
+      archivesCount: objectBoxStore.getMonthlyArchives().length,
+      savedAt: welcomeSavedAt || supabaseStatus.lastSyncedAt || null,
+      errorMessage: welcomeError || supabaseStatus.lastError,
+    };
+  }, [
+    welcomeSource,
+    welcomeSavedAt,
+    welcomeError,
+    supabaseStatus.realtimeConnected,
+    supabaseStatus.lastSyncedAt,
+    supabaseStatus.lastError,
+    snapshot,
+    config.guardMonthName,
+    config.isModificatif,
+    staffList.length,
+  ]);
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -204,7 +325,14 @@ export default function App() {
   const [isStaffShareModalOpen, setIsStaffShareModalOpen] = useState(false);
   const [isDocumentValidationModalOpen, setIsDocumentValidationModalOpen] = useState(false);
   const [isMonthlyArchiveModalOpen, setIsMonthlyArchiveModalOpen] = useState(false);
-  const [validationStatus, setValidationStatus] = useState<ValidationStatus>('approved_service');
+  const [validationStatus, setValidationStatusState] = useState<ValidationStatus>(
+    () => (objectBoxStore.getValidationStatus() as ValidationStatus) || 'approved_service'
+  );
+  const setValidationStatus = (next: ValidationStatus) => {
+    setValidationStatusState(next);
+    // Persistance directe vers Supabase via l'abonnement réactif du store (zéro localStorage)
+    objectBoxStore.setValidationStatus(next, true);
+  };
   const [showOfficialStamp, setShowOfficialStamp] = useState(true);
   const [showQrCode, setShowQrCode] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -356,7 +484,7 @@ export default function App() {
   // Responsive : ajuste automatiquement la largeur à l'ouverture,
   // au changement d'orientation et au redimensionnement de la fenêtre
   useEffect(() => {
-    if (!autoFitWidth) return;
+    if (!autoFitWidth || activeTab !== 'documents') return;
     const apply = () => {
       const z = computeFitWidthZoom();
       if (z) setZoomLevel(z);
@@ -364,7 +492,7 @@ export default function App() {
     apply();
     window.addEventListener('resize', apply);
     return () => window.removeEventListener('resize', apply);
-  }, [orientation, autoFitWidth]);
+  }, [orientation, autoFitWidth, activeTab]);
 
   const handleChangeOrientation = (nextO: 'portrait' | 'landscape') => {
     setOrientation(nextO);
@@ -571,16 +699,6 @@ export default function App() {
     } else {
       showToast(`Mois de « ${res.monthName} » créé et sauvegardé avec continuité perpétuelle des gardes !`);
     }
-
-    // Sauvegarde & synchronisation automatique sur Supabase si configuré
-    try {
-      const syncRes = await syncActiveMonthToSupabase(objectBoxStore.getSnapshot());
-      if (syncRes.configured && syncRes.success) {
-        showToast(syncRes.message);
-      }
-    } catch (e) {
-      console.warn('[Supabase Sync Warning]', e);
-    }
   };
 
   const handleApplyGuardRotation = (
@@ -694,10 +812,9 @@ export default function App() {
   };
 
   const handleWipeData = () => {
-    localStorage.removeItem('eh_ain_el_turck_objectbox_store_v1');
     objectBoxStore.resetToOriginalPdfs();
     setShowWipeConfirm(false);
-    showToast(t.localDataDeletedNotice);
+    showToast('Données réinitialisées et synchronisées vers Supabase.');
   };
 
   // Export JSON Snapshot
@@ -1018,17 +1135,17 @@ class HospitalPdfGenerator {
   };
 
   return (
-    <div className="min-h-screen medical-dashboard-bg text-slate-900 p-2 sm:p-3.5 lg:p-5 flex flex-col justify-start font-sans antialiased">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden medical-dashboard-bg text-slate-900 p-1.5 sm:p-3.5 lg:p-5 flex flex-col justify-start font-sans antialiased">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="no-print fixed bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-lg shadow-2xl flex items-center gap-2 border border-emerald-400 text-sm font-medium animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <Check className="w-4 h-4" />
-          <span>{toastMessage}</span>
+        <div className="no-print fixed top-3 left-3 right-3 sm:top-auto sm:bottom-5 sm:left-auto sm:right-5 sm:max-w-md z-[60] bg-emerald-600 text-white px-3.5 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 border border-emerald-400 text-xs sm:text-sm font-medium animate-in fade-in slide-in-from-bottom-3 duration-200">
+          <Check className="w-4 h-4 shrink-0" />
+          <span className="break-words min-w-0">{toastMessage}</span>
         </div>
       )}
 
       {/* PROTOTYPE-INSPIRED CURVED CONTAINER FRAME */}
-      <div className="w-full max-w-[1720px] mx-auto bg-[#F7F8FC] rounded-[28px] sm:rounded-[36px] shadow-[0_30px_90px_rgba(0,0,0,0.65)] border border-slate-700/30 flex flex-col lg:flex-row min-h-[94vh] overflow-hidden">
+      <div className="w-full max-w-[1720px] mx-auto bg-[#F7F8FC] rounded-[22px] sm:rounded-[36px] shadow-[0_30px_90px_rgba(0,0,0,0.65)] border border-slate-700/30 flex flex-col lg:flex-row min-h-[94vh] overflow-hidden">
         
         {/* Left Vertical Dark Pill Sidebar */}
         <ModernAppSidebar
@@ -1045,10 +1162,10 @@ class HospitalPdfGenerator {
         />
 
         {/* Right Main Content Stage */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto max-h-[calc(100vh-2rem)] p-3 sm:p-5 lg:p-6 text-slate-900">
+        <div className="flex-1 flex flex-col min-w-0 w-full max-w-full overflow-x-hidden overflow-y-auto lg:max-h-[calc(100vh-2rem)] p-2.5 sm:p-5 lg:p-6 pb-24 sm:pb-8 text-slate-900">
           
           {/* Top Bar within the frame */}
-          <header className="no-print bg-white/80 backdrop-blur-md rounded-2xl border border-slate-100 p-3 sm:p-4 mb-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <header className="no-print w-full max-w-full overflow-hidden bg-white/80 backdrop-blur-md rounded-2xl border border-slate-100 p-2.5 sm:p-4 mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shadow-xs">
             {/* Title & Month Button */}
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-rose-500 to-indigo-600 flex items-center justify-center text-white shadow-md shrink-0">
@@ -1076,43 +1193,43 @@ class HospitalPdfGenerator {
             </div>
 
             {/* Quick Actions & Navigation tabs */}
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full xl:w-auto min-w-0 max-w-full">
               {/* Tab Pills */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl text-xs font-semibold">
+              <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl text-[11px] sm:text-xs font-semibold max-w-full overflow-x-auto w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setActiveTab('dashboard')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 flex-1 sm:flex-none justify-center ${
                     activeTab === 'dashboard'
                       ? 'bg-white text-slate-900 shadow-sm font-bold'
                       : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
-                  <LayoutGrid className="w-3.5 h-3.5 text-rose-500" />
+                  <LayoutGrid className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                   <span>Dashboard</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('documents')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 flex-1 sm:flex-none justify-center ${
                     activeTab === 'documents'
                       ? 'bg-white text-slate-900 shadow-sm font-bold'
                       : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-500" />
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                   <span>Tableaux PDF</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('staff')}
-                  className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 flex-1 sm:flex-none justify-center ${
                     activeTab === 'staff'
                       ? 'bg-white text-slate-900 shadow-sm font-bold'
                       : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 text-emerald-500" />
+                  <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   <span>Personnel</span>
                   <span className="text-[10px] px-1.5 rounded-full bg-slate-200 text-slate-700">
                     {staffList.length}
@@ -1169,6 +1286,65 @@ class HospitalPdfGenerator {
                 <span className="hidden sm:inline">Organiser</span>
               </button>
 
+              {/* Statut temps réel Supabase (Source unique, configuration pré-remplie par défaut) */}
+              {supabaseStatus.phase === 'error' ? (
+                <button
+                  type="button"
+                  onClick={handleRetrySupabaseSave}
+                  title={supabaseStatus.lastError || 'Erreur de synchronisation Supabase — cliquez pour réessayer'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-500 rounded-xl text-[11px] sm:text-xs font-bold shadow-sm transition-all max-w-full"
+                >
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Erreur sync — Réessayer</span>
+                </button>
+              ) : (
+                <div
+                  title={
+                    supabaseStatus.realtimeConnected
+                      ? 'Connecté en temps réel à Supabase PostgreSQL'
+                      : 'Base Supabase active'
+                  }
+                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all shrink-0 ${
+                    supabaseStatus.phase === 'saving' || supabaseStatus.phase === 'loading'
+                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  }`}
+                >
+                  {supabaseStatus.phase === 'saving' || supabaseStatus.phase === 'loading' ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Wifi className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {supabaseStatus.phase === 'saving'
+                      ? 'Sauvegarde…'
+                      : supabaseStatus.phase === 'loading'
+                      ? 'Chargement…'
+                      : supabaseStatus.realtimeConnected
+                      ? 'Supabase Realtime'
+                      : 'Supabase'}
+                  </span>
+                </div>
+              )}
+
+              {/* Actualiser depuis Supabase */}
+              <button
+                type="button"
+                onClick={handlePullFromSupabase}
+                disabled={isPullingSupabase}
+                title="Actualiser toutes les données depuis Supabase"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 rounded-xl text-[11px] sm:text-xs font-semibold shadow-xs transition-all max-w-full disabled:opacity-60"
+              >
+                {isPullingSupabase ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline truncate">
+                  {isPullingSupabase ? 'Actualisation…' : 'Actualiser'}
+                </span>
+              </button>
+
               {/* Restore Seed */}
               <button
                 type="button"
@@ -1211,453 +1387,41 @@ class HospitalPdfGenerator {
             TAB 1: DOCUMENTS & PDF (A4) VIEW
            ==================================================================== */}
         {activeTab === 'documents' && (
-          <div className="space-y-6">
-            {/* Toolbar Controls */}
-            <div className="no-print bg-slate-950 p-3 sm:p-4 rounded-xl border border-slate-800 space-y-4 shadow-lg max-w-full overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
-                {/* Orientation Selector */}
-                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => handleChangeOrientation('portrait')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors ${
-                      orientation === 'portrait'
-                        ? 'bg-sky-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <FileText className="w-4 h-4" />
-                    <span>{t.orientationPortrait}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleChangeOrientation('landscape')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors ${
-                      orientation === 'landscape'
-                        ? 'bg-sky-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    <span>{t.orientationLandscape}</span>
-                  </button>
-                </div>
-
-                {/* Sub-Pages Selector */}
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  {orientation === 'portrait' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPortraitSubPage('all')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          portraitSubPage === 'all'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.viewAllInGroup} (1–3)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPortraitSubPage('p1')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          portraitSubPage === 'p1'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.page1DoctorsPlanning}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPortraitSubPage('p2')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          portraitSubPage === 'p2'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.page2DoctorsList}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPortraitSubPage('p3')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          portraitSubPage === 'p3'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.page3ParamedicalPlanning}
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setLandscapeSubPage('all')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          landscapeSubPage === 'all'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.viewAllInGroup} (1–4)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLandscapeSubPage('p1')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          landscapeSubPage === 'p1'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.actPage1Medical}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLandscapeSubPage('p2')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          landscapeSubPage === 'p2'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.actPage2ParamedicalDay}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLandscapeSubPage('p3')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          landscapeSubPage === 'p3'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.actPage3ParamedicalGuard}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLandscapeSubPage('p4')}
-                        className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
-                          landscapeSubPage === 'p4' || landscapeSubPage === 'p5'
-                            ? 'bg-sky-600 border-sky-500 text-white font-medium'
-                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {t.actPage5Hygiene}
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* Modificatif Toggle & Modal Buttons */}
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={handleToggleModificatif}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-all ${
-                      config.isModificatif
-                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm ring-2 ring-amber-300'
-                        : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white hover:bg-slate-800'
-                    }`}
-                    title="Activer ou désactiver (Modificatif) globalement"
-                  >
-                    <span>(Modificatif)</span>
-                    <span
-                      className={`text-[9.5px] px-1 py-0.2 rounded font-mono font-extrabold ${
-                        config.isModificatif
-                          ? 'bg-slate-950 text-amber-300'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {config.isModificatif ? 'GLOBAL' : 'OFF'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsModificatifModalOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-700/80 bg-amber-950/70 hover:bg-amber-900 text-amber-200 text-xs font-bold transition-colors shadow-xs"
-                    title="Gérer la mention (Modificatif) par tableau individuel au choix"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Au Choix</span>
-                  </button>
-                </div>
-
-                {/* Staff Leave Assignment Quick Tool Button */}
+          <div className="space-y-4">
+            {/* Orientation Selector ONLY (Portrait / Landscape) */}
+            <div className="no-print flex justify-center w-full max-w-full px-1">
+              <div className="inline-flex flex-wrap sm:flex-nowrap items-center justify-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] sm:text-xs font-semibold shadow-lg max-w-full">
                 <button
                   type="button"
-                  onClick={() => handleOpenStaffLeaveModal()}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-emerald-500 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md hover:shadow-emerald-950/50"
-                  title="Poser ou gérer un congé pour un membre du personnel (Annuel CA, Maladie CM, Récupération, etc.)"
+                  onClick={() => handleChangeOrientation('portrait')}
+                  className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
+                    orientation === 'portrait'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
                 >
-                  <Calendar className="w-3.5 h-3.5 text-emerald-100" />
-                  <span>+ Poser un Congé</span>
+                  <FileText className="w-4 h-4" />
+                  <span>{t.orientationPortrait}</span>
                 </button>
-
-                {/* Maternity Quick Tool Button */}
                 <button
                   type="button"
-                  onClick={() => handleOpenMaternityModal()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-800/80 bg-rose-950/60 hover:bg-rose-900 text-rose-200 text-xs font-bold transition-colors shadow-sm"
-                  title="Gérer le congé de maternité avec cellule fusionnée (Bakhouche Sarra)"
+                  onClick={() => handleChangeOrientation('landscape')}
+                  className={`flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap ${
+                    orientation === 'landscape'
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
                 >
-                  <HeartHandshake className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Congé Maternité</span>
-                </button>
-
-                {/* Service & Hospital Settings Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsServiceModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-800/80 bg-sky-950/60 hover:bg-sky-900 text-sky-200 text-xs font-bold transition-colors shadow-sm"
-                  title="Modifier l'en-tête, le nom de l'établissement ou le service"
-                >
-                  <Building2 className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Service & Hôpital</span>
-                </button>
-
-                {/* Mois & Continuité des Rotations */}
-                <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs">
-                  <button
-                    type="button"
-                    onClick={handleLoadOctober2026}
-                    className="px-2 py-1 rounded bg-indigo-900/60 hover:bg-indigo-800 text-indigo-200 hover:text-white transition-colors text-[11px] font-bold border border-indigo-700/60"
-                    title="Recharger le planning officiel d'Octobre 2026 (Base)"
-                  >
-                    Octobre 2026
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCreateNextMonth(false)}
-                    className="px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 hover:text-white transition-colors text-[11px] font-bold border border-emerald-700/70 flex items-center gap-1"
-                    title="Créer le mois suivant en appliquant la continuité de rotation des équipes (+1 mois)"
-                  >
-                    <Plus className="w-3 h-3 text-emerald-400" />
-                    <span>Mois Suivant (+1)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsMonthHistoryModalOpen(true)}
-                    className="px-2.5 py-1 rounded bg-amber-950/60 hover:bg-amber-900 text-amber-300 hover:text-white transition-colors text-[11px] font-bold border border-amber-700/60 flex items-center gap-1"
-                    title="Ouvrir la liste d'historique des mois créés (filtrable par Modificatif ou Standard)"
-                  >
-                    <Calendar className="w-3 h-3 text-amber-400" />
-                    <span>Historique Mois</span>
-                  </button>
-                </div>
-
-                {/* Mode Selector (Lecture Seule vs Édition) */}
-                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => toggleReadOnly(true)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors ${
-                      isReadOnly
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                    title="Activer la protection en lecture seule"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>{t.modeReadOnly}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleReadOnly(false)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors ${
-                      !isReadOnly
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                    title="Activer l'édition directe des textes et cellules"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>{t.modeEdit}</span>
-                  </button>
-                </div>
-
-                {/* Zoom Controller */}
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs text-slate-300 max-w-full">
-                  {/* Primary Zoom +/- & Percentage */}
-                  <div className="flex items-center gap-0.5 shrink-0 bg-slate-950/70 px-1 py-0.5 rounded border border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => applyManualZoom((z) => Math.max(30, z - 10))}
-                      title="Zoom -"
-                      className="p-1 hover:text-white rounded transition-colors"
-                    >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono text-[11px] px-1 font-bold text-white shrink-0 min-w-[34px] text-center">{zoomLevel}%</span>
-                    <button
-                      type="button"
-                      onClick={() => applyManualZoom((z) => Math.min(200, z + 10))}
-                      title="Zoom +"
-                      className="p-1 hover:text-white rounded transition-colors"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Preset & Fit Buttons */}
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => applyManualZoom(50)}
-                      title="Zoom 50%"
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${zoomLevel === 50 ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      50%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyManualZoom(75)}
-                      title="Zoom 75%"
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${zoomLevel === 75 ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      75%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyManualZoom(100)}
-                      title="Reset 100%"
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${zoomLevel === 100 ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      100%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleFitPageComplete}
-                      title="Afficher la page complète (A4 vertical entier visible)"
-                      className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 text-[10px] font-bold transition-colors"
-                    >
-                      <Eye className="w-3 h-3 shrink-0" />
-                      <span>Page</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleFitWidth}
-                      title="Ajuster la largeur pour voir les 30/31 jours sans coupure"
-                      className="flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-sky-950 hover:bg-sky-900 text-sky-300 border border-sky-800 text-[10px] font-bold transition-colors"
-                    >
-                      <Maximize2 className="w-3 h-3 shrink-0" />
-                      <span>Largeur</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* PDF Print Margins Selector */}
-                <div className="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-800 text-xs">
-                  <span className="text-slate-400 font-medium">Marges PDF :</span>
-                  <select
-                    value={printMarginMm}
-                    onChange={(e) => setPrintMarginMm(Number(e.target.value))}
-                    className="bg-slate-950 text-white font-semibold text-xs border border-slate-700 rounded px-1.5 py-0.5 focus:outline-none focus:border-sky-500"
-                    title="Marges d'impression physiques pour l'export PDF (1.27 cm / 12.7 mm strict A4 standard)"
-                  >
-                    <option value={12.7}>Strictes A4 (1.27 cm / 12.7 mm)</option>
-                    <option value={10}>Confort (10 mm)</option>
-                    <option value={8}>Standard (8 mm)</option>
-                    <option value={5}>Fines (5 mm)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Landscape Paint Brush Mode */}
-              {orientation === 'landscape' && (
-                <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  {isReadOnly ? (
-                    <div className="flex items-center gap-2 text-emerald-400/90 font-medium py-1">
-                      <Lock className="w-4 h-4 text-emerald-400" />
-                      <span>
-                        Pinceau désactivé en mode Lecture seule. Activez le mode Édition pour peindre les roulements.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-400 flex items-center gap-1.5">
-                        <PaintBucket className="w-3.5 h-3.5 text-amber-400" />
-                        <span>{t.paintModeLabel}</span>
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => setActivePaintCode(null)}
-                        className={`px-2.5 py-1 rounded border transition-colors ${
-                          activePaintCode === null
-                            ? 'bg-amber-500 text-slate-950 font-bold border-amber-400 shadow-sm'
-                            : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
-                        }`}
-                      >
-                        {t.paintBrushOff}
-                      </button>
-
-                      {['N', 'RE', 'Jour', 'Nuit', 'C', 'CM', 'M', 'F'].map((code) => (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => setActivePaintCode(code)}
-                          className={`px-2.5 py-1 rounded font-bold transition-transform active:scale-95 ${
-                            activePaintCode === code
-                              ? 'bg-sky-500 text-white ring-2 ring-sky-300 shadow'
-                              : 'bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700'
-                          }`}
-                        >
-                          {code}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {!isReadOnly && activePaintCode && (
-                    <div className="text-[11px] text-amber-300 font-medium bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800">
-                      Pinceau actif : Glissez ou cliquez sur n'importe quel jour (1..31)
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Informative Hint Banner with Mode Status */}
-              <div
-                className={`text-[12px] flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border transition-colors ${
-                  isReadOnly
-                    ? 'bg-emerald-950/40 border-emerald-800/80 text-emerald-300'
-                    : 'bg-amber-950/40 border-amber-800/80 text-amber-300'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {isReadOnly ? (
-                    <Lock className="w-4 h-4 text-emerald-400 shrink-0" />
-                  ) : (
-                    <Edit3 className="w-4 h-4 text-amber-400 shrink-0" />
-                  )}
-                  <span className="font-medium">
-                    {isReadOnly ? t.modeReadOnlyDesc : t.modeEditDesc}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => toggleReadOnly()}
-                  className="underline hover:text-white font-semibold text-[11px] shrink-0"
-                >
-                  {isReadOnly ? 'Basculer en mode Édition' : 'Verrouiller en Lecture seule'}
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>{t.orientationLandscape}</span>
                 </button>
               </div>
             </div>
 
-            {/* Visual Staff Presence & Distribution Widget (Recharts) */}
-            <StaffDistributionChartWidget staffList={staffList} config={config} />
-
             {/* Document Sheets Render Stage */}
             <div
               ref={stageRef}
-              className="pdf-print-stage w-full overflow-x-auto overflow-y-visible py-4 sm:py-6 px-1 sm:px-4 flex justify-start lg:justify-center"
+              className="pdf-print-stage w-full overflow-x-auto overflow-y-visible py-2 sm:py-4 px-1 sm:px-4 flex justify-start lg:justify-center"
             >
               <div
                 className="pdf-print-zoom shrink-0 transition-all duration-150 mx-auto"
@@ -1677,7 +1441,7 @@ class HospitalPdfGenerator {
                 >
                   {orientation === 'portrait' ? (
                     <PortraitPdfSheets
-                      activeSubPage={portraitSubPage}
+                      activeSubPage="all"
                       config={config}
                       staffList={staffList}
                       readOnly={isReadOnly}
@@ -1686,18 +1450,10 @@ class HospitalPdfGenerator {
                       onUpdateDoctorWeekly={handleUpdateDoctorWeekly}
                       onAddStaff={handleAddStaff}
                       onDeleteStaff={handleDeleteStaff}
-                      onOpenGuardRotationModal={() => setIsGuardRotationModalOpen(true)}
-                      onOpenLeaveTypesModal={() => setIsLeaveTypesModalOpen(true)}
-                      onOpenMaternityModal={handleOpenMaternityModal}
-                      onOpenStaffLeaveModal={handleOpenStaffLeaveModal}
-                      onToggleTableModificatif={handleToggleTableModificatif}
-                      onOpenTableManagementModal={handleOpenTableManagement}
-                      onOpenOrganizer={handleOpenOrganizer}
-                      onExportSingleTable={handleExportSingleTable}
                     />
                   ) : (
                     <LandscapePdfSheets
-                      activeSubPage={landscapeSubPage}
+                      activeSubPage="all"
                       config={config}
                       staffList={staffList}
                       readOnly={isReadOnly}
@@ -1707,66 +1463,13 @@ class HospitalPdfGenerator {
                       onUpdateStaffDayCell={handleUpdateStaffDayCell}
                       onAddStaff={handleAddStaff}
                       onDeleteStaff={handleDeleteStaff}
-                      onOpenGuardRotationModal={() => setIsGuardRotationModalOpen(true)}
-                      onOpenLeaveTypesModal={() => setIsLeaveTypesModalOpen(true)}
-                      onOpenMaternityModal={handleOpenMaternityModal}
-                      onOpenStaffLeaveModal={handleOpenStaffLeaveModal}
-                      onToggleTableModificatif={handleToggleTableModificatif}
-                      onOpenOrganizer={handleOpenOrganizer}
-                      onExportSingleTable={handleExportSingleTable}
                     />
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Floating Zoom Control (responsive document preview) */}
-            {activeTab === 'documents' && (
-              <div className="no-print fixed right-3 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-1 bg-slate-950/95 backdrop-blur-xl border border-slate-700/80 p-1.5 rounded-2xl shadow-2xl ring-1 ring-white/10 select-none">
-                <button
-                  type="button"
-                  onClick={() => applyManualZoom((z) => Math.min(200, z + 10))}
-                  title="Zoom avant (+10%)"
-                  className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                >
-                  <ZoomIn className="w-4 h-4" />
-                </button>
-                <span className="font-mono text-[10px] font-bold text-white min-w-[40px] text-center bg-slate-900 border border-slate-800 rounded-lg px-1 py-1">
-                  {zoomLevel}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => applyManualZoom((z) => Math.max(30, z - 10))}
-                  title="Zoom arrière (-10%)"
-                  className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                >
-                  <ZoomOut className="w-4 h-4" />
-                </button>
-                <div className="w-full h-px bg-slate-700 my-0.5" />
-                <button
-                  type="button"
-                  onClick={handleFitWidth}
-                  title="Remplir toute la largeur de l'écran"
-                  className={`p-2 rounded-xl transition-colors ${
-                    autoFitWidth
-                      ? 'text-sky-300 bg-sky-950 border border-sky-800'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800 border border-transparent'
-                  }`}
-                >
-                  <Maximize2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFitPageComplete}
-                  title="Afficher la page complète (A4 entier visible)"
-                  className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                >
-                  <Eye className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {/* Floating Quick Actions Menu */}
+            {/* Restored Floating Quick Actions Menu */}
             <QuickActionsFloatingMenu
               isReadOnly={isReadOnly}
               onToggleReadOnly={toggleReadOnly}
@@ -1791,27 +1494,11 @@ class HospitalPdfGenerator {
               onCreateNextMonth={() => handleCreateNextMonth(false)}
               onOpenMonthHistory={() => setIsMonthHistoryModalOpen(true)}
               onOpenCreateMonthModal={() => setIsCreateMonthModalOpen(true)}
-              onOpenSupabaseSync={() => setActiveTab('supabase')}
               onOpenTableManagementModal={handleOpenTableManagement}
               onOpenColumnWidths={() => setIsColumnWidthsModalOpen(true)}
               locale={locale}
               t={t}
             />
-
-            {/* Floating button for quick access to Column Widths Adjuster */}
-            {!isColumnWidthsModalOpen && (
-              <div className="no-print fixed bottom-4 left-4 z-40">
-                <button
-                  type="button"
-                  onClick={() => setIsColumnWidthsModalOpen(true)}
-                  className="group flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-slate-900/95 hover:bg-slate-800 text-amber-300 hover:text-white border border-amber-500/40 hover:border-amber-400 shadow-2xl backdrop-blur-md text-xs font-bold transition-all hover:scale-105 active:scale-95"
-                  title="Ouvrir le panneau flottant pour régler les largeurs des colonnes (Nom, Grade, Équipe, etc.)"
-                >
-                  <SlidersHorizontal className="w-4 h-4 text-amber-400 group-hover:rotate-45 transition-transform" />
-                  <span>Régler Largeurs Colonnes</span>
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -1975,243 +1662,6 @@ class HospitalPdfGenerator {
                   );
                 })}
               </div>
-            </div>
-
-            {/* Team Showcase Cards with Distinct Team Colors & Enhanced Medical Design */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-              {(['A', 'B', 'C', 'D', 'E'] as const).map((letter) => {
-                const tTheme = getTeamTheme(letter);
-                const teamMembers = staffList.filter(
-                  (s) => s.category === 'paramedical_guard' && s.teamGroup.toUpperCase() === letter
-                );
-                const isSelected = selectedTeamFilter.toUpperCase() === letter;
-
-                const teamStyles: Record<
-                  string,
-                  {
-                    gradient: string;
-                    border: string;
-                    borderActive: string;
-                    barGradient: string;
-                    letterBadge: string;
-                    textAccent: string;
-                    pillBg: string;
-                    agentItemBg: string;
-                    agentAvatar: string;
-                    agentGradePill: string;
-                    filterBtnActive: string;
-                    filterBtnInactive: string;
-                    bulletDot: string;
-                  }
-                > = {
-                  A: {
-                    gradient: 'from-emerald-950/40 via-slate-900/90 to-slate-950',
-                    border: 'border-emerald-500/30 hover:border-emerald-400/80',
-                    borderActive: 'border-emerald-400 ring-2 ring-emerald-400/40 shadow-xl shadow-emerald-950/60',
-                    barGradient: 'from-emerald-400 to-teal-500',
-                    letterBadge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-xs',
-                    textAccent: 'text-emerald-300',
-                    pillBg: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-                    agentItemBg: 'bg-emerald-950/25 border-emerald-500/20 hover:border-emerald-500/40',
-                    agentAvatar: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-                    agentGradePill: 'bg-emerald-900/40 text-emerald-200 border-emerald-500/20',
-                    filterBtnActive: 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 font-bold',
-                    filterBtnInactive: 'bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/30',
-                    bulletDot: 'bg-emerald-400',
-                  },
-                  B: {
-                    gradient: 'from-sky-950/40 via-slate-900/90 to-slate-950',
-                    border: 'border-sky-500/30 hover:border-sky-400/80',
-                    borderActive: 'border-sky-400 ring-2 ring-sky-400/40 shadow-xl shadow-sky-950/60',
-                    barGradient: 'from-sky-400 to-blue-500',
-                    letterBadge: 'bg-sky-500/20 text-sky-300 border-sky-500/40 shadow-xs',
-                    textAccent: 'text-sky-300',
-                    pillBg: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-                    agentItemBg: 'bg-sky-950/25 border-sky-500/20 hover:border-sky-500/40',
-                    agentAvatar: 'bg-sky-500/20 text-sky-300 border-sky-500/30',
-                    agentGradePill: 'bg-sky-900/40 text-sky-200 border-sky-500/20',
-                    filterBtnActive: 'bg-sky-400 text-slate-950 hover:bg-sky-300 font-bold',
-                    filterBtnInactive: 'bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border-sky-500/30',
-                    bulletDot: 'bg-sky-400',
-                  },
-                  C: {
-                    gradient: 'from-purple-950/40 via-slate-900/90 to-slate-950',
-                    border: 'border-purple-500/30 hover:border-purple-400/80',
-                    borderActive: 'border-purple-400 ring-2 ring-purple-400/40 shadow-xl shadow-purple-950/60',
-                    barGradient: 'from-purple-400 to-indigo-500',
-                    letterBadge: 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-xs',
-                    textAccent: 'text-purple-300',
-                    pillBg: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
-                    agentItemBg: 'bg-purple-950/25 border-purple-500/20 hover:border-purple-500/40',
-                    agentAvatar: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
-                    agentGradePill: 'bg-purple-900/40 text-purple-200 border-purple-500/20',
-                    filterBtnActive: 'bg-purple-400 text-slate-950 hover:bg-purple-300 font-bold',
-                    filterBtnInactive: 'bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 border-purple-500/30',
-                    bulletDot: 'bg-purple-400',
-                  },
-                  D: {
-                    gradient: 'from-amber-950/40 via-slate-900/90 to-slate-950',
-                    border: 'border-amber-500/30 hover:border-amber-400/80',
-                    borderActive: 'border-amber-400 ring-2 ring-amber-400/40 shadow-xl shadow-amber-950/60',
-                    barGradient: 'from-amber-400 to-orange-500',
-                    letterBadge: 'bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-xs',
-                    textAccent: 'text-amber-300',
-                    pillBg: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-                    agentItemBg: 'bg-amber-950/25 border-amber-500/20 hover:border-amber-500/40',
-                    agentAvatar: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-                    agentGradePill: 'bg-amber-900/40 text-amber-200 border-amber-500/20',
-                    filterBtnActive: 'bg-amber-400 text-slate-950 hover:bg-amber-300 font-bold',
-                    filterBtnInactive: 'bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border-amber-500/30',
-                    bulletDot: 'bg-amber-400',
-                  },
-                  E: {
-                    gradient: 'from-rose-950/40 via-slate-900/90 to-slate-950',
-                    border: 'border-rose-500/30 hover:border-rose-400/80',
-                    borderActive: 'border-rose-400 ring-2 ring-rose-400/40 shadow-xl shadow-rose-950/60',
-                    barGradient: 'from-rose-400 to-pink-500',
-                    letterBadge: 'bg-rose-500/20 text-rose-300 border-rose-500/40 shadow-xs',
-                    textAccent: 'text-rose-300',
-                    pillBg: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-                    agentItemBg: 'bg-rose-950/25 border-rose-500/20 hover:border-rose-500/40',
-                    agentAvatar: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
-                    agentGradePill: 'bg-rose-900/40 text-rose-200 border-rose-500/20',
-                    filterBtnActive: 'bg-rose-400 text-slate-950 hover:bg-rose-300 font-bold',
-                    filterBtnInactive: 'bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border-rose-500/30',
-                    bulletDot: 'bg-rose-400',
-                  },
-                };
-
-                const style = teamStyles[letter] || teamStyles.A;
-
-                return (
-                  <div
-                    key={letter}
-                    onClick={() => setSelectedTeamFilter(isSelected ? 'all' : letter)}
-                    className={`relative rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between group overflow-hidden bg-gradient-to-b ${style.gradient} ${
-                      isSelected
-                        ? `${style.borderActive} scale-[1.02]`
-                        : `${style.border} hover:-translate-y-1 hover:shadow-lg`
-                    }`}
-                  >
-                    {/* Top Accent Stripe */}
-                    <div className={`h-1 w-full bg-gradient-to-r ${style.barGradient}`} />
-
-                    <div className="p-3.5 flex flex-col justify-between flex-1">
-                      {/* Top ambient color glow */}
-                      <div
-                        className="absolute -top-10 -right-10 w-24 h-24 rounded-full blur-2xl pointer-events-none opacity-30 group-hover:opacity-60 transition-opacity"
-                        style={{ backgroundColor: tTheme.pillColor }}
-                      />
-
-                      {/* Card Header */}
-                      <div className="flex items-center justify-between gap-2 relative z-10">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className={`w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs border ${style.letterBadge}`}
-                          >
-                            {letter}
-                          </div>
-                          <div>
-                            <div className="text-xs font-bold leading-tight text-white group-hover:text-white transition-colors">
-                              {tTheme.name}
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-medium">
-                              Garde 16h
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1.5 ${style.pillBg}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${style.bulletDot} ${isSelected ? 'animate-pulse' : ''}`} />
-                          <span>{teamMembers.length} {teamMembers.length > 1 ? 'agents' : 'agent'}</span>
-                        </div>
-                      </div>
-
-                      {/* Team Members List */}
-                      <div className="mt-3 space-y-1.5 relative z-10 min-h-[58px]">
-                        {teamMembers.slice(0, 2).map((m) => {
-                          const initials = (m.fullName.trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2) || 'AG').toUpperCase();
-                          return (
-                            <div
-                              key={m.id}
-                              className={`flex items-center gap-2 p-1.5 rounded-xl border transition-colors ${style.agentItemBg}`}
-                            >
-                              <span
-                                className={`w-5 h-5 rounded-lg text-[9px] font-bold flex items-center justify-center shrink-0 border ${style.agentAvatar}`}
-                              >
-                                {initials}
-                              </span>
-                              <span className="text-[11px] text-slate-100 font-medium truncate flex-1">
-                                {m.fullName}
-                              </span>
-                              {m.gradeLandscape && (
-                                <span className={`text-[9px] font-mono shrink-0 px-1.5 py-0.5 rounded border ${style.agentGradePill}`}>
-                                  {m.gradeLandscape.replace(/\r?\n+/g, ' ')}
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-
-                        {teamMembers.length === 0 && (
-                          <div className="py-2.5 text-center text-[10.5px] text-slate-500 italic">
-                            Aucun agent affecté
-                          </div>
-                        )}
-
-                        {teamMembers.length > 2 && (
-                          <div
-                            title={teamMembers.slice(2).map((m) => m.fullName).join(', ')}
-                            className="text-[10px] text-slate-300/80 font-medium pl-1 flex items-center gap-1.5 hover:text-white transition-colors"
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${style.bulletDot}`} />
-                            <span>+{teamMembers.length - 2} autre(s)</span>
-                            <span className="text-[9.5px] text-slate-400 truncate max-w-[110px]">
-                              ({teamMembers.slice(2).map((m) => m.fullName.split(' ')[0]).join(', ')})
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Card Footer / Action */}
-                      <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[10.5px] relative z-10">
-                        <span className={`font-semibold flex items-center gap-1 ${isSelected ? style.textAccent : 'text-slate-400 group-hover:text-slate-300'}`}>
-                          {isSelected ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              <span>Filtre actif</span>
-                            </>
-                          ) : (
-                            <span>Cliquer pour filtrer</span>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedTeamFilter(isSelected ? 'all' : letter);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 border ${
-                            isSelected ? style.filterBtnActive : style.filterBtnInactive
-                          }`}
-                        >
-                          {isSelected ? (
-                            <>
-                              <X className="w-3 h-3" />
-                              <span>Tous</span>
-                            </>
-                          ) : (
-                            <>
-                              <Filter className="w-3 h-3" />
-                              <span>Filtrer</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
 
             {/* Staff Table */}
@@ -2417,13 +1867,13 @@ class HospitalPdfGenerator {
                   <Database className="w-6 h-6" />
                 </div>
                 <div>
-                  <div className="text-xs text-slate-400 font-medium">ObjectBox Local Engine</div>
+                  <div className="text-xs text-slate-400 font-medium">Supabase Cloud Engine</div>
                   <div className="text-sm font-bold text-white flex items-center gap-1.5 mt-0.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    <span>IndexedDB + Reactive Cache</span>
+                    <span className={`w-2 h-2 rounded-full ${supabaseStatus.realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span>
+                    <span>{supabaseStatus.realtimeConnected ? 'PostgreSQL + Realtime' : 'Supabase (Direct)'}</span>
                   </div>
                   <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                    Storage: eh_ain_el_turck_objectbox_store_v1
+                    Aucune base locale (Source unique Supabase)
                   </div>
                 </div>
               </div>
@@ -2492,13 +1942,9 @@ class HospitalPdfGenerator {
                 </div>
                 <div>
                   <div className="text-xs text-slate-400 font-medium">Remote Cloud Sync</div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('supabase')}
-                    className="mt-1.5 flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-bold transition-colors shadow-sm"
-                  >
-                    <span>Ouvrir Supabase â†’</span>
-                  </button>
+                  <div className="text-sm font-bold text-emerald-300 mt-0.5">
+                    {supabaseStatus.realtimeConnected ? 'Connecté (Realtime)' : 'Supabase Actif'}
+                  </div>
                   <div className="text-[10.5px] text-emerald-400/80 font-mono mt-1">
                     PostgreSQL / Cloud DB
                   </div>
@@ -2608,12 +2054,7 @@ class HospitalPdfGenerator {
           </div>
         )}
 
-        {/* ====================================================================
-            TAB: REMOTE DB & SUPABASE PASSAGEWAY
-           ==================================================================== */}
-        {activeTab === 'supabase' && (
-          <SupabaseSyncPanel onShowToast={showToast} />
-        )}
+        {/* Panneau Supabase masqué (identifiants pré-remplis par défaut) */}
 
         {/* ====================================================================
             TAB 4: FLUTTER & DART ARCHITECTURE VIEW
@@ -3012,16 +2453,8 @@ class HospitalPdfGenerator {
         isOpen={isMonthHistoryModalOpen}
         onClose={() => setIsMonthHistoryModalOpen(false)}
         currentConfig={config}
-        onMonthChanged={async (name) => {
+        onMonthChanged={(name) => {
           showToast(`Planning du mois de « ${name} » récupéré et activé avec succès !`);
-          try {
-            const syncRes = await syncActiveMonthToSupabase(objectBoxStore.getSnapshot());
-            if (syncRes.configured && syncRes.success) {
-              showToast(syncRes.message);
-            }
-          } catch (e) {
-            console.warn('[Supabase Sync Warning]', e);
-          }
         }}
         onOpenCreateCustomMonth={() => setIsCreateMonthModalOpen(true)}
       />
@@ -3074,6 +2507,25 @@ class HospitalPdfGenerator {
         showToast={showToast}
       />
 
+      {/* DIALOG D'ACCUEIL : MOIS ACTIF CHARGÉ DEPUIS SUPABASE */}
+      <LatestBackupWelcomeDialog
+        isOpen={isWelcomeDialogOpen}
+        isLoading={isPullingSupabase && isWelcomeDialogOpen}
+        info={welcomeBackupInfo}
+        onClose={() => setIsWelcomeDialogOpen(false)}
+        onOpenPdf={() => {
+          setActiveTab('documents');
+          setIsWelcomeDialogOpen(false);
+        }}
+        onOpenMonthHistory={() => {
+          setIsWelcomeDialogOpen(false);
+          setIsMonthHistoryModalOpen(true);
+        }}
+        onPullSupabase={handlePullFromSupabase}
+        onOpenSupabaseConfig={handlePullFromSupabase}
+        isPulling={isPullingSupabase}
+      />
+
       {/* FOOTER */}
       <footer className="no-print bg-slate-950 border-t border-slate-900 py-4 mt-auto">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
@@ -3081,8 +2533,8 @@ class HospitalPdfGenerator {
             Établissement Hospitalier d'Aïn El Türck — Dr. Medjber Tami · Service de Rhumatologie
           </div>
           <div className="flex items-center gap-4">
-            <span>Moteur ObjectBox Reactive v1.0.0</span>
-            <span>Mois d'Octobre 2026</span>
+            <span>{supabaseStatus.realtimeConnected ? 'Supabase Realtime Actif' : 'Supabase PostgreSQL'}</span>
+            <span>{config.guardMonthName || "Mois d'Octobre 2026"}</span>
           </div>
         </div>
       </footer>

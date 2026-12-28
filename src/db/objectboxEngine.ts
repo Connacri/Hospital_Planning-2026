@@ -1,16 +1,10 @@
 /**
- * ObjectBox Local Reactive Database Engine (Web IndexedDB/LocalStorage + Dart ObjectBox Parity)
- * Supports @Entity, @Id, @Index, Box<T>, QueryBuilder with .offset() and .limit() pagination,
- * and instant persistence for all PDF tables, headers, staff members, and 30/31-day schedules.
+ * Reactive In-Memory Store hydrated exclusively from Supabase PostgreSQL + Realtime.
+ * Zero local database persistence (no localStorage, IndexedDB, mirror, or disk writes).
  */
 
 import {
-  saveToIndexedDB,
-  loadFromIndexedDB,
-  syncWithWindowsLauncherDisk,
-  fetchWindowsDiskBackup,
-  saveMirrorBackup,
-  loadMirrorBackup,
+  purgeAllLegacyLocalDb,
   auditAndRepairSnapshot,
   DatabaseIntegrityReport,
 } from './windowsDatabaseManager';
@@ -317,7 +311,7 @@ export interface ObjectBoxDatabaseSnapshot {
   staffBox: StaffEntity[];
 }
 
-const STORAGE_KEY = 'eh_ain_el_turck_objectbox_store_v7';
+// Mode Supabase uniquement : aucune clé de stockage local de données n'est utilisée.
 
 const FRENCH_DOW_OCT_2026: string[] = [
   'JEU', 'VEN', 'SAM', 'DIM', 'LUN', 'MAR', 'MER'
@@ -1571,169 +1565,42 @@ export function getGradeRank(roleOrGrade: string = '', category: StaffCategory):
 export class ObjectBoxLocalStore {
   private snapshot: ObjectBoxDatabaseSnapshot;
   private listeners: Set<() => void> = new Set();
+  private globalLeaves: StaffLeaveRecord[] = [];
+  private monthlyArchives: unknown[] = [];
+  private validationStatus: string = 'approved_service';
 
   constructor() {
-    this.snapshot = this.loadFromStorage();
-    this.initAsyncFallbacks();
+    purgeAllLegacyLocalDb();
+    this.snapshot = createOctober2026Snapshot();
+    this.globalLeaves = this.snapshot.config.staffLeaves || [];
   }
 
-  private initAsyncFallbacks(): void {
-    // Tente de récupérer depuis IndexedDB ou le disque Windows si le stockage local était vide
-    if (typeof window !== 'undefined') {
-      setTimeout(async () => {
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (!raw) {
-            const diskSnap = await fetchWindowsDiskBackup();
-            if (diskSnap && diskSnap.config && Array.isArray(diskSnap.staffBox)) {
-              this.snapshot = diskSnap;
-              this.persistAsync(diskSnap);
-              this.notify();
-              return;
-            }
-            const idbSnap = await loadFromIndexedDB();
-            if (idbSnap && idbSnap.config && Array.isArray(idbSnap.staffBox)) {
-              this.snapshot = idbSnap;
-              this.persistAsync(idbSnap);
-              this.notify();
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }, 100);
+  getMonthlyArchives(): unknown[] {
+    return Array.isArray(this.monthlyArchives) ? [...this.monthlyArchives] : [];
+  }
+
+  setMonthlyArchives(archives: unknown[], notify = true): void {
+    this.monthlyArchives = Array.isArray(archives) ? JSON.parse(JSON.stringify(archives)) : [];
+    if (notify) {
+      this.notify();
     }
   }
 
-  private loadFromStorage(): ObjectBoxDatabaseSnapshot {
-    let candidate: ObjectBoxDatabaseSnapshot | null = null;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        candidate = JSON.parse(raw) as ObjectBoxDatabaseSnapshot;
-      }
-    } catch {
-      // ignore
+  getValidationStatus(): string {
+    return this.validationStatus || 'approved_service';
+  }
+
+  setValidationStatus(status: string, notify = true): void {
+    this.validationStatus = status || 'approved_service';
+    if (notify) {
+      this.notify();
     }
-
-    // 2. Secours miroir local si la clé primaire est absente ou corrompue
-    if (!candidate || !candidate.config || !Array.isArray(candidate.staffBox)) {
-      candidate = loadMirrorBackup();
-    }
-
-    if (candidate && candidate.config && Array.isArray(candidate.staffBox)) {
-      // If stored version is older than 7, refresh to October 2026 official PDF baseline
-      if (!candidate.version || candidate.version < 7) {
-        const seed = createOctober2026Snapshot();
-        this.persistAsync(seed);
-        return seed;
-      }
-
-      // Normalisations automatiques de propreté des données
-      let hasNormalized = false;
-      candidate.staffBox.forEach((staff) => {
-        if (staff.weeklySchedule) {
-          const days = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi'] as const;
-          days.forEach((d) => {
-            if (typeof staff.weeklySchedule[d] === 'string') {
-              const val = staff.weeklySchedule[d];
-              if (
-                /Consultation.*Ben\s*Smir/i.test(val) ||
-                /Consultation.*BenSmir/i.test(val) ||
-                (/BenSmir/i.test(val) && /E\.?P\.?S\.?P/i.test(val))
-              ) {
-                if (staff.weeklySchedule[d] !== 'Consultation\nE.P.S.P BenSmir') {
-                  staff.weeklySchedule[d] = 'Consultation\nE.P.S.P BenSmir';
-                  hasNormalized = true;
-                }
-              } else if (
-                /Consultation.*Mers\s*El\s*Kebir/i.test(val) ||
-                (/Mers\s*El\s*Kebir/i.test(val) && /E\.?P\.?S\.?P/i.test(val))
-              ) {
-                if (staff.weeklySchedule[d] !== 'Consultation\nE.P.S.P Mers El Kebir') {
-                  staff.weeklySchedule[d] = 'Consultation\nE.P.S.P Mers El Kebir';
-                  hasNormalized = true;
-                }
-              }
-            }
-          });
-        }
-        // Ensure gradeLandscape has no newlines
-        if (staff.gradeLandscape && /\r?\n/.test(staff.gradeLandscape)) {
-          staff.gradeLandscape = staff.gradeLandscape.replace(/\r?\n+/g, ' ').trim();
-          hasNormalized = true;
-        }
-        // If currently October 2026, ensure maternity leave is removed for Bakhouche Sarra per official PDF
-        if (
-          staff.fullName.toLowerCase().includes('bakhouche') &&
-          (candidate?.config?.guardMonthName?.includes('Octobre') || !candidate?.config?.guardMonthName)
-        ) {
-          delete staff.maternityLeave;
-          staff.obsPortrait = '';
-        }
-      });
-
-      // Assurer qu'aucun préfixe N.B. n'est doublé dans la config stockée
-      if (candidate.config) {
-        if (candidate.config.nbNotice) {
-          const cleanedNb = cleanNoteText(candidate.config.nbNotice);
-          if (cleanedNb !== candidate.config.nbNotice) {
-            candidate.config.nbNotice = cleanedNb;
-            hasNormalized = true;
-          }
-        }
-        if (candidate.config.documentNotes && Array.isArray(candidate.config.documentNotes)) {
-          const seenNotes = new Set<string>();
-          const dedupedNotes: DocumentNoteItem[] = [];
-          candidate.config.documentNotes.forEach((n) => {
-            const cleanedText = cleanNoteText(n.text, n.prefix);
-            const key = `${(n.prefix || '').trim().toLowerCase()}:::${cleanedText.toLowerCase()}`;
-            if (!seenNotes.has(key) && cleanedText) {
-              seenNotes.add(key);
-              if (cleanedText !== n.text) {
-                hasNormalized = true;
-              }
-              dedupedNotes.push({ ...n, text: cleanedText });
-            } else {
-              hasNormalized = true;
-            }
-          });
-          candidate.config.documentNotes = dedupedNotes;
-        }
-      }
-
-      // Audit et réparation de cohérence
-      const { snapshot: repaired } = auditAndRepairSnapshot(candidate);
-
-      if (hasNormalized) {
-        this.persistAsync(repaired);
-      }
-      return repaired;
-    }
-
-    // 3. Fallback ultime garanti : Initialisation avec les plannings officiels d'Aïn El Türck
-    const seed = createInitialSeedSnapshot();
-    this.persistAsync(seed);
-    return seed;
   }
 
   private persistAsync(snap: ObjectBoxDatabaseSnapshot): void {
-    queueMicrotask(() => {
-      // 1. LocalStorage standard
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
-      } catch {
-        // Ignore quota errors in sandboxes
-      }
-      // 2. Miroir synchrone
-      saveMirrorBackup(snap);
-      // 3. IndexedDB persistant (haute capacité)
-      saveToIndexedDB(snap);
-      // 4. Synchronisation disque dur physique Windows (via lanceur natif .exe)
-      syncWithWindowsLauncherDisk(snap);
-      // 5. Historique mensuel
-      this.updateActiveMonthInHistorySilently(snap);
-    });
+    // Stockage local supprimé : on met uniquement à jour l'historique en mémoire.
+    // La persistance réelle est assurée directement par Supabase (via subscribe).
+    this.updateActiveMonthInHistorySilently(snap);
   }
 
   /**
@@ -1752,6 +1619,12 @@ export class ObjectBoxLocalStore {
     this.snapshot = seed;
     this.persistAsync(seed);
     this.notify();
+  }
+
+  private isRestoringCloudFlag = false;
+
+  isRestoringFromCloud(): boolean {
+    return this.isRestoringCloudFlag;
   }
 
   private notify(): void {
@@ -2188,21 +2061,14 @@ export class ObjectBoxLocalStore {
    */
   getAllStaffLeaves(): StaffLeaveRecord[] {
     const configLeaves = this.snapshot.config.staffLeaves || [];
-    try {
-      const raw = localStorage.getItem('eh_ain_el_turck_global_leaves_v1');
-      if (raw) {
-        const stored = JSON.parse(raw) as StaffLeaveRecord[];
-        if (Array.isArray(stored)) {
-          const map = new Map<string, StaffLeaveRecord>();
-          for (const l of stored) map.set(l.id, l);
-          for (const l of configLeaves) map.set(l.id, l);
-          return Array.from(map.values());
-        }
-      }
-    } catch {
-      // ignore
+    const map = new Map<string, StaffLeaveRecord>();
+    for (const l of this.globalLeaves) {
+      if (l && l.id) map.set(l.id, l);
     }
-    return configLeaves;
+    for (const l of configLeaves) {
+      if (l && l.id) map.set(l.id, l);
+    }
+    return Array.from(map.values());
   }
 
   /**
@@ -2240,12 +2106,7 @@ export class ObjectBoxLocalStore {
       nextLeaves = [record, ...currentLeaves];
     }
 
-    try {
-      localStorage.setItem('eh_ain_el_turck_global_leaves_v1', JSON.stringify(nextLeaves));
-    } catch {
-      // ignore
-    }
-
+    this.globalLeaves = nextLeaves;
     this.snapshot.config = {
       ...this.snapshot.config,
       staffLeaves: nextLeaves,
@@ -2305,12 +2166,7 @@ export class ObjectBoxLocalStore {
     if (!target) return false;
 
     const nextLeaves = currentLeaves.filter((l) => l.id !== leaveId);
-    try {
-      localStorage.setItem('eh_ain_el_turck_global_leaves_v1', JSON.stringify(nextLeaves));
-    } catch {
-      // ignore
-    }
-
+    this.globalLeaves = nextLeaves;
     this.snapshot.config = {
       ...this.snapshot.config,
       staffLeaves: nextLeaves,
@@ -2422,44 +2278,25 @@ export class ObjectBoxLocalStore {
   private monthHistory: MonthHistoryItem[] = [];
 
   private loadHistoryFromStorage(): MonthHistoryItem[] {
-    const STORAGE_HISTORY_KEY = 'eh_ain_el_turck_month_history_v3';
-    try {
-      const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    const seed = createOctober2026Snapshot();
+    const seed = this.snapshot || createOctober2026Snapshot();
     const initialItem: MonthHistoryItem = {
       id: 'month_2026_9_normal',
-      name: 'Octobre 2026',
+      name: seed.config.guardMonthName || 'Octobre 2026',
       year: 2026,
       monthIndex: 9,
-      daysCount: 31,
-      isModificatif: false,
+      daysCount: seed.config.daysColumns?.length || 31,
+      isModificatif: !!seed.config.isModificatif,
       createdAt: new Date().toLocaleDateString('fr-FR'),
       updatedAt: new Date().toLocaleDateString('fr-FR'),
-      config: seed.config,
-      staffBox: seed.staffBox,
+      config: JSON.parse(JSON.stringify(seed.config)),
+      staffBox: JSON.parse(JSON.stringify(seed.staffBox)),
     };
-    this.persistHistoryAsync([initialItem]);
+    this.monthHistory = [initialItem];
     return [initialItem];
   }
 
   private persistHistoryAsync(items: MonthHistoryItem[]): void {
     this.monthHistory = items;
-    queueMicrotask(() => {
-      try {
-        localStorage.setItem('eh_ain_el_turck_month_history_v3', JSON.stringify(items));
-      } catch {
-        // storage quota
-      }
-    });
   }
 
   getMonthHistory(): MonthHistoryItem[] {
@@ -2873,13 +2710,82 @@ export class ObjectBoxLocalStore {
     try {
       const parsed = JSON.parse(jsonString) as ObjectBoxDatabaseSnapshot;
       if (parsed && parsed.config && Array.isArray(parsed.staffBox)) {
-        this.snapshot = parsed;
-        this.notify();
-        return true;
+        return this.importFullCloudState({ snapshot: parsed });
       }
       return false;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Restaure intégralement et de façon synchrone toutes les données locales
+   * (planning actif, personnel, congés globaux, historique des mois et archives)
+   * sans déclencher de marquage "modifications en attente d'envoi".
+   */
+  importFullCloudState(payload: {
+    snapshot: ObjectBoxDatabaseSnapshot;
+    globalLeaves?: StaffLeaveRecord[];
+    monthHistory?: MonthHistoryItem[];
+    monthlyArchives?: unknown[];
+    validationStatus?: string | null;
+  }): boolean {
+    try {
+      if (!payload?.snapshot || !payload.snapshot.config || !Array.isArray(payload.snapshot.staffBox)) {
+        return false;
+      }
+
+      this.isRestoringCloudFlag = true;
+
+      // 1. Congés globaux (mémoire uniquement)
+      const mergedLeavesMap = new Map<string, StaffLeaveRecord>();
+      if (Array.isArray(payload.globalLeaves)) {
+        for (const leave of payload.globalLeaves) {
+          if (leave && leave.id) mergedLeavesMap.set(leave.id, leave);
+        }
+      }
+      if (Array.isArray(payload.snapshot.config.staffLeaves)) {
+        for (const leave of payload.snapshot.config.staffLeaves) {
+          if (leave && leave.id) mergedLeavesMap.set(leave.id, leave);
+        }
+      }
+      const mergedLeaves = Array.from(mergedLeavesMap.values());
+      this.globalLeaves = mergedLeaves;
+
+      // 2. Snapshot principal en mémoire (audit de propreté garanti)
+      const rawSnapshot: ObjectBoxDatabaseSnapshot = {
+        ...JSON.parse(JSON.stringify(payload.snapshot)),
+        config: {
+          ...JSON.parse(JSON.stringify(payload.snapshot.config)),
+          staffLeaves: mergedLeaves,
+        },
+      };
+      const { snapshot: repairedSnapshot } = auditAndRepairSnapshot(rawSnapshot);
+      this.snapshot = repairedSnapshot;
+
+      // 3. Historique de tous les mois (mémoire uniquement)
+      if (Array.isArray(payload.monthHistory) && payload.monthHistory.length > 0) {
+        this.monthHistory = JSON.parse(JSON.stringify(payload.monthHistory)) as MonthHistoryItem[];
+      } else {
+        this.updateActiveMonthInHistorySilently(repairedSnapshot);
+      }
+
+      // 4. Archives mensuelles (mémoire uniquement)
+      if (Array.isArray(payload.monthlyArchives)) {
+        this.monthlyArchives = JSON.parse(JSON.stringify(payload.monthlyArchives));
+      }
+
+      // 5. Statut de validation du document (mémoire uniquement)
+      if (typeof payload.validationStatus === 'string' && payload.validationStatus.trim()) {
+        this.validationStatus = payload.validationStatus;
+      }
+
+      this.listeners.forEach((fn) => fn());
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.isRestoringCloudFlag = false;
     }
   }
 

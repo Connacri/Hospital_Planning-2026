@@ -132,7 +132,7 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
       exit={{ opacity: 0, y: 50, scale: 0.93 }}
       transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
       aria-label={t.quickActionsTitle}
-      className="no-print fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 max-w-[calc(100vw-24px)] sm:max-w-sm select-none font-sans"
+      className="no-print fixed bottom-2.5 left-2.5 right-2.5 sm:left-auto sm:bottom-5 sm:right-5 z-40 sm:max-w-sm select-none font-sans flex justify-end pointer-events-none"
     >
       <AnimatePresence mode="wait">
         {/* COLLAPSED FLOATING PILL */}
@@ -143,7 +143,7 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.85, y: 15 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="flex items-center gap-2 bg-slate-950/95 backdrop-blur-md border border-slate-700/80 p-2 rounded-2xl shadow-2xl text-slate-100 hover:border-slate-500 transition-all"
+            className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-end gap-1.5 sm:gap-2 max-w-full bg-slate-950/95 backdrop-blur-md border border-slate-700/80 p-1.5 sm:p-2 rounded-2xl shadow-2xl text-slate-100 hover:border-slate-500 transition-all"
           >
             <button
               type="button"
@@ -210,7 +210,7 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 20 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="w-[calc(100vw-24px)] sm:w-[350px] max-w-sm bg-slate-950/95 backdrop-blur-xl border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden ring-1 ring-white/10"
+            className="pointer-events-auto w-full sm:w-[350px] max-w-full sm:max-w-sm bg-slate-950/95 backdrop-blur-xl border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden ring-1 ring-white/10"
           >
             {/* Header Bar */}
             <div className="flex items-center justify-between px-3.5 py-2.5 bg-slate-900/80 border-b border-slate-800">
@@ -255,7 +255,7 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
               </div>
             </div>
 
-          <div className="p-3.5 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
+          <div className="p-3 sm:p-3.5 space-y-3 text-xs max-h-[70vh] sm:max-h-[80vh] overflow-y-auto overflow-x-hidden">
             {/* PRIMARY TOGGLE: READ-ONLY VS EDIT MODE */}
             <div>
               <div className="flex items-center justify-between text-slate-300 font-semibold mb-1.5">

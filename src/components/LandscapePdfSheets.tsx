@@ -70,6 +70,7 @@ const TableQuickActionToolbar: React.FC<{
   onOpenStaffLeaveModal,
   showTeamSort = true,
 }) => {
+  if (readOnly) return null;
   return (
     <div
       data-no-print="true"
@@ -484,7 +485,7 @@ const ActivityGridTable: React.FC<ActivityGridTableProps> = ({
       className="w-full select-none"
     >
       {/* Alerte automatique d'aide à la planification : Chevauchement de congés au sein d'une même équipe de garde */}
-      {guardConflicts && guardConflicts.conflicts.length > 0 && (
+      {!readOnly && guardConflicts && guardConflicts.conflicts.length > 0 && (
         <div className="no-print mb-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-lg flex items-center justify-between text-xs text-amber-900 shadow-2xs font-sans">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />

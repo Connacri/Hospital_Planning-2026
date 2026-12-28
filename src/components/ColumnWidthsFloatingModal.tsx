@@ -131,7 +131,7 @@ export const ColumnWidthsFloatingModal: React.FC<ColumnWidthsFloatingModalProps>
   const perDayPct = (remainingDaysPct / 31).toFixed(2);
 
   return (
-    <div className="no-print fixed bottom-6 left-4 z-50 w-96 max-w-[calc(100vw-2rem)] bg-slate-950/95 text-white border border-slate-700/80 rounded-2xl shadow-2xl backdrop-blur-xl overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in slide-in-from-bottom-4 duration-200">
+    <div className="no-print fixed bottom-3 left-3 right-3 sm:bottom-6 sm:left-4 sm:right-auto sm:w-96 z-50 max-w-full bg-slate-950/95 text-white border border-slate-700/80 rounded-2xl shadow-2xl backdrop-blur-xl overflow-hidden flex flex-col max-h-[75vh] sm:max-h-[85vh] animate-in fade-in slide-in-from-bottom-4 duration-200">
       {/* Header */}
       <div className="px-4 py-3 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-2.5">

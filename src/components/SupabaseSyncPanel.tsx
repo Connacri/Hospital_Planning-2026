@@ -28,54 +28,24 @@ import {
   StaffEntity,
   LeaveTypeItem,
 } from '../db/objectboxEngine';
-import { buildSupabaseHeaders, isSecretSupabaseKey } from '../utils/supabaseSyncHelper';
-
-interface SupabaseConfig {
-  url: string;
-  anonKey: string;
-  tableNameConfig: string;
-  tableNameStaff: string;
-  tableNameSnapshots: string;
-  autoSync: boolean;
-  lastSyncedAt: string | null;
-}
-
-const STORAGE_KEY_SUPABASE = 'eh_ain_el_turck_supabase_config_v1';
+import {
+  buildSupabaseHeaders,
+  getSupabaseConfig,
+  saveSupabaseConfig,
+  getSupabaseSyncStatus,
+  subscribeSupabaseSyncStatus,
+  restartSupabaseRealtime,
+  isSecretSupabaseKey,
+  pushFullStateToSupabase,
+  pullFullStateFromSupabase,
+  SupabaseConfig,
+  SupabaseSyncStatus,
+} from '../utils/supabaseSyncHelper';
 
 export const SupabaseSyncPanel: React.FC<{
   onShowToast: (msg: string) => void;
 }> = ({ onShowToast }) => {
-  // State for config
-  const [config, setConfig] = useState<SupabaseConfig>(() => {
-    const envUrl = (import.meta.env?.VITE_SUPABASE_URL as string) || 'https://vjwmocxrqxdybaijhsuo.supabase.co';
-    const envAnon =
-      (import.meta.env?.VITE_SUPABASE_ANON_KEY as string) ||
-      (import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY as string) ||
-      (import.meta.env?.VITE_SUPABASE_PUBLISH_KEY as string) ||
-      '';
-
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (!parsed.url && envUrl) parsed.url = envUrl;
-        if (!parsed.anonKey && envAnon) parsed.anonKey = envAnon;
-        return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return {
-      url: envUrl,
-      anonKey: envAnon,
-      tableNameConfig: 'hospital_config',
-      tableNameStaff: 'staff_members',
-      tableNameSnapshots: 'objectbox_sync_snapshots',
-      autoSync: false,
-      lastSyncedAt: null,
-    };
-  });
-
+  const [config, setConfig] = useState<SupabaseConfig>(() => getSupabaseConfig());
   const [activeSubTab, setActiveSubTab] = useState<'status' | 'sql' | 'sync' | 'guide'>('status');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -90,18 +60,22 @@ export const SupabaseSyncPanel: React.FC<{
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [copiedSeeds, setCopiedSeeds] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SupabaseSyncStatus>(() => getSupabaseSyncStatus());
 
-  // Save config changes to localStorage
+  useEffect(() => {
+    return subscribeSupabaseSyncStatus((next) => setSyncStatus(next));
+  }, []);
+
   const saveConfig = (next: Partial<SupabaseConfig>) => {
-    setConfig((prev) => {
-      const updated = { ...prev, ...next };
-      try {
-        localStorage.setItem(STORAGE_KEY_SUPABASE, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
+    const updated = saveSupabaseConfig(next);
+    setConfig(updated);
+    if (next.url !== undefined || next.anonKey !== undefined || next.tableNameSnapshots !== undefined) {
+      restartSupabaseRealtime({
+        onRemoteUpdate: (res) => {
+          onShowToast(`Mis à jour en temps réel depuis Supabase (${res.summary?.monthName || 'planning'})`);
+        },
+      });
+    }
   };
 
   const snapshot = objectBoxStore.getSnapshot();
@@ -160,22 +134,40 @@ CREATE INDEX IF NOT EXISTS idx_staff_category ON public.${config.tableNameStaff 
 CREATE INDEX IF NOT EXISTS idx_staff_team_group ON public.${config.tableNameStaff || 'staff_members'} (team_group);
 CREATE INDEX IF NOT EXISTS idx_staff_portrait_order ON public.${config.tableNameStaff || 'staff_members'} (portrait_order);
 
--- 3. Table de synchronisation instantanée d'instantanés complets ObjectBox
+-- 3. Table de synchronisation instantanée d'instantanés complets (Source canonique UUID)
 CREATE TABLE IF NOT EXISTS public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} (
-    id TEXT PRIMARY KEY,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     month_name TEXT NOT NULL,
     version INT NOT NULL DEFAULT 7,
+    staff_count INT NOT NULL DEFAULT 0,
     snapshot_data JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
--- 4. Activation de la sécurité au niveau des lignes (Row Level Security - RLS)
+-- 4. Table des congés du personnel
+CREATE TABLE IF NOT EXISTS public.${config.tableNameLeaves || 'staff_leaves'} (
+    id TEXT PRIMARY KEY,
+    staff_id BIGINT REFERENCES public.${config.tableNameStaff || 'staff_members'}(id) ON DELETE CASCADE,
+    staff_name TEXT NOT NULL,
+    category TEXT,
+    leave_code TEXT NOT NULL,
+    leave_label TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    duration_days INT NOT NULL DEFAULT 1,
+    is_merged_span BOOLEAN NOT NULL DEFAULT false,
+    dates_text TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 5. Activation de la sécurité au niveau des lignes (Row Level Security - RLS)
 ALTER TABLE public.${config.tableNameConfig || 'hospital_config'} ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.${config.tableNameStaff || 'staff_members'} ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.${config.tableNameLeaves || 'staff_leaves'} ENABLE ROW LEVEL SECURITY;
 
--- 5. Politiques d'accès ouvertes (lecture/écriture pour les clés anon & authenticated)
+-- 6. Politiques d'accès ouvertes (lecture/écriture pour les clés anon & authenticated)
 DO $$
 BEGIN
     DROP POLICY IF EXISTS "Allow anon all on config" ON public.${config.tableNameConfig || 'hospital_config'};
@@ -186,9 +178,18 @@ BEGIN
 
     DROP POLICY IF EXISTS "Allow anon all on snapshots" ON public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'};
     CREATE POLICY "Allow anon all on snapshots" ON public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'} FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Allow anon all on leaves" ON public.${config.tableNameLeaves || 'staff_leaves'};
+    CREATE POLICY "Allow anon all on leaves" ON public.${config.tableNameLeaves || 'staff_leaves'} FOR ALL USING (true) WITH CHECK (true);
 END $$;
+
+-- 7. Activation Temps Réel (Supabase Realtime)
+ALTER PUBLICATION supabase_realtime ADD TABLE public.${config.tableNameConfig || 'hospital_config'};
+ALTER PUBLICATION supabase_realtime ADD TABLE public.${config.tableNameStaff || 'staff_members'};
+ALTER PUBLICATION supabase_realtime ADD TABLE public.${config.tableNameSnapshots || 'objectbox_sync_snapshots'};
+ALTER PUBLICATION supabase_realtime ADD TABLE public.${config.tableNameLeaves || 'staff_leaves'};
 `;
-  }, [config.tableNameConfig, config.tableNameStaff, config.tableNameSnapshots]);
+  }, [config.tableNameConfig, config.tableNameStaff, config.tableNameSnapshots, config.tableNameLeaves]);
 
   // SQL Seed Insert Generator
   const sqlSeedScript = useMemo(() => {
@@ -331,189 +332,64 @@ ON CONFLICT (id) DO UPDATE SET
     }
   };
 
-  // Push local ObjectBox database to Supabase (REST API Upsert)
+  // Push full local state (ObjectBox + congés globaux + historique + archives + statut) to Supabase
   const handlePushToSupabase = async () => {
     if (!config.url || !config.anonKey) {
-      onShowToast('Veuillez configurer l\'URL et la clé Supabase avant la synchronisation.');
+      onShowToast("Veuillez configurer l'URL et la clé publique Supabase avant l'envoi.");
       return;
     }
 
     setIsSyncingPush(true);
-    setSyncProgress('Préparation du payload ObjectBox...');
-
-    const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = buildSupabaseHeaders(config.anonKey, {
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates',
-    });
+    setSyncProgress('Envoi intégral vers Supabase (config, personnel, congés, historique, archives)...');
 
     try {
-      // 1. Push Snapshot Backup to objectbox_sync_snapshots
-      setSyncProgress('Envoi de l\'instantané complet du mois...');
-      const snapshotPayload = {
-        id: `snapshot_${hospitalConfig.guardMonthName || 'octobre_2026'}`.toLowerCase().replace(/\s+/g, '_'),
-        month_name: hospitalConfig.guardMonthName || 'Octobre 2026',
-        version: snapshot.version || 7,
-        snapshot_data: snapshot,
-        updated_at: new Date().toISOString(),
-      };
-
-      const snapRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameSnapshots || 'objectbox_sync_snapshots'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(snapshotPayload),
-      });
-
-      if (!snapRes.ok) {
-        const snapErr = await snapRes.text();
-        throw new Error(`Erreur lors de la sauvegarde du snapshot: ${snapRes.status} - ${snapErr}`);
+      const result = await pushFullStateToSupabase(objectBoxStore.getSnapshot());
+      if (result.success) {
+        const nowStr = new Date().toLocaleString('fr-FR');
+        saveConfig({ lastSyncedAt: nowStr });
+        onShowToast(result.message);
+        setTestResult({ success: true, message: result.message });
+      } else {
+        onShowToast(result.message);
+        setTestResult({ success: false, message: result.message });
       }
-
-      // 2. Push 34 Staff Members in batch
-      setSyncProgress(`Envoi des ${staffList.length} membres du personnel...`);
-      const staffRows = staffList.map((s) => ({
-        id: s.id,
-        full_name: s.fullName,
-        category: s.category,
-        role_portrait: s.rolePortrait,
-        grade_landscape: s.gradeLandscape,
-        obs_portrait: s.obsPortrait || '',
-        horaire_block: s.horaireBlock,
-        team_group: s.teamGroup || '',
-        portrait_order: s.portraitOrder,
-        landscape_order: s.landscapeOrder,
-        weekly_schedule: s.weeklySchedule,
-        daily_activity: s.dailyActivity,
-        maternity_leave: s.maternityLeave || null,
-        updated_at: new Date().toISOString(),
-      }));
-
-      const staffRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameStaff || 'staff_members'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(staffRows),
-      });
-
-      if (!staffRes.ok) {
-        const staffErr = await staffRes.text();
-        throw new Error(`Erreur lors de l'envoi du personnel: ${staffRes.status} - ${staffErr}`);
-      }
-
-      // 3. Push Hospital Config singleton
-      setSyncProgress('Envoi de la configuration du service...');
-      const configPayload = {
-        id: 1,
-        republic_header: hospitalConfig.republicHeader,
-        ministry_header: hospitalConfig.ministryHeader,
-        hospital_header: hospitalConfig.hospitalHeader,
-        unit_title: hospitalConfig.unitTitle,
-        guard_month_name: hospitalConfig.guardMonthName || 'Octobre 2026',
-        guard_month_offset_days: hospitalConfig.guardMonthOffsetDays || 0,
-        is_modificatif: !!hospitalConfig.isModificatif,
-        city_date_portrait: hospitalConfig.cityDatePortrait,
-        city_date_landscape: hospitalConfig.cityDateLandscape,
-        signatures_portrait: hospitalConfig.signaturesPortrait,
-        signatures_landscape: hospitalConfig.signaturesLandscape,
-        legend_items: hospitalConfig.legendItems,
-        leave_types: hospitalConfig.leaveTypes,
-        days_columns: hospitalConfig.daysColumns,
-        modificatif_overrides: hospitalConfig.modificatifOverrides || {},
-        updated_at: new Date().toISOString(),
-      };
-
-      const configRes = await fetch(`${cleanUrl}/rest/v1/${config.tableNameConfig || 'hospital_config'}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(configPayload),
-      });
-
-      if (!configRes.ok) {
-        const cfgErr = await configRes.text();
-        throw new Error(`Erreur lors de l'envoi de la config: ${configRes.status} - ${cfgErr}`);
-      }
-
-      const nowStr = new Date().toLocaleString('fr-FR');
-      saveConfig({ lastSyncedAt: nowStr });
-      setSyncProgress(null);
-      onShowToast(`✅ Synchronisation réussie vers Supabase (${staffList.length} agents + configuration) !`);
     } catch (err: any) {
-      setSyncProgress(null);
-      alert(`Erreur de synchronisation vers Supabase :\n${err.message}\n\nAvez-vous bien exécuté le script SQL dans Supabase SQL Editor ?`);
+      const msg = err?.message || 'Erreur lors de l’envoi vers Supabase.';
+      onShowToast(msg);
+      setTestResult({ success: false, message: msg });
     } finally {
+      setSyncProgress(null);
       setIsSyncingPush(false);
     }
   };
 
-  // Pull database from Supabase and synchronize with ObjectBox Store
+  // Pull full state from Supabase and restore everything persistently
   const handlePullFromSupabase = async () => {
     if (!config.url || !config.anonKey) {
-      onShowToast('Veuillez configurer l\'URL et la clé Supabase avant la synchronisation.');
+      onShowToast("Veuillez configurer l'URL et la clé publique Supabase avant la récupération.");
       return;
     }
 
     setIsSyncingPull(true);
-    setSyncProgress('Téléchargement des données distantes depuis Supabase...');
-
-    const cleanUrl = config.url.trim().replace(/\/+$/, '');
-    const headers = buildSupabaseHeaders(config.anonKey);
+    setSyncProgress('Récupération intégrale depuis Supabase...');
 
     try {
-      // 1. Check for full snapshot in objectbox_sync_snapshots
-      const snapUrl = `${cleanUrl}/rest/v1/${config.tableNameSnapshots || 'objectbox_sync_snapshots'}?select=*&order=updated_at.desc&limit=1`;
-      const snapRes = await fetch(snapUrl, { headers });
-
-      if (snapRes.ok) {
-        const snapData = await snapRes.json();
-        if (Array.isArray(snapData) && snapData.length > 0 && snapData[0].snapshot_data) {
-          const success = objectBoxStore.importJsonSnapshot(JSON.stringify(snapData[0].snapshot_data));
-          if (success) {
-            const nowStr = new Date().toLocaleString('fr-FR');
-            saveConfig({ lastSyncedAt: nowStr });
-            setSyncProgress(null);
-            onShowToast(`✅ Données distantes Supabase chargées et synchronisées dans ObjectBox !`);
-            return;
-          }
-        }
+      const result = await pullFullStateFromSupabase();
+      if (result.success) {
+        const nowStr = new Date().toLocaleString('fr-FR');
+        saveConfig({ lastSyncedAt: nowStr });
+        onShowToast(result.message);
+        setTestResult({ success: true, message: result.message });
+      } else {
+        onShowToast(result.message);
+        setTestResult({ success: false, message: result.message });
       }
-
-      // 2. Fallback to staff_members table
-      const staffUrl = `${cleanUrl}/rest/v1/${config.tableNameStaff || 'staff_members'}?select=*`;
-      const staffRes = await fetch(staffUrl, { headers });
-
-      if (staffRes.ok) {
-        const staffData = await staffRes.json();
-        if (Array.isArray(staffData) && staffData.length > 0) {
-          staffData.forEach((row: any) => {
-            const mappedStaff: Partial<StaffEntity> = {
-              fullName: row.full_name,
-              category: row.category,
-              rolePortrait: row.role_portrait,
-              gradeLandscape: row.grade_landscape,
-              obsPortrait: row.obs_portrait,
-              horaireBlock: row.horaire_block,
-              teamGroup: row.team_group,
-              portraitOrder: row.portrait_order,
-              landscapeOrder: row.landscape_order,
-              weeklySchedule: row.weekly_schedule,
-              dailyActivity: row.daily_activity,
-              maternityLeave: row.maternity_leave || undefined,
-            };
-            objectBoxStore.putStaff({ ...mappedStaff, id: row.id } as StaffEntity);
-          });
-
-          const nowStr = new Date().toLocaleString('fr-FR');
-          saveConfig({ lastSyncedAt: nowStr });
-          setSyncProgress(null);
-          onShowToast(`✅ ${staffData.length} membres du personnel synchronisés depuis Supabase !`);
-          return;
-        }
-      }
-
-      throw new Error('Aucune donnée trouvée sur Supabase. Exécutez d\'abord le script SQL ou envoyez les données.');
     } catch (err: any) {
-      setSyncProgress(null);
-      alert(`Erreur lors du téléchargement depuis Supabase :\n${err.message}`);
+      const msg = err?.message || 'Erreur lors de la récupération depuis Supabase.';
+      onShowToast(msg);
+      setTestResult({ success: false, message: msg });
     } finally {
+      setSyncProgress(null);
       setIsSyncingPull(false);
     }
   };
@@ -613,17 +489,38 @@ ON CONFLICT (id) DO UPDATE SET
             )}
           </div>
 
-          <div className="flex items-center gap-4 text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 text-slate-400">
             <span>
               Dernière sync :{' '}
               <strong className="text-slate-200 font-mono">
-                {config.lastSyncedAt || 'Jamais'}
+                {syncStatus.lastSyncedAt
+                  ? new Date(syncStatus.lastSyncedAt).toLocaleString('fr-FR')
+                  : config.lastSyncedAt || 'Jamais'}
               </strong>
             </span>
             <span>
-              Données locales :{' '}
+              Personnel chargé :{' '}
               <strong className="text-slate-200">{staffList.length} agents</strong>
             </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-bold ${
+                syncStatus.realtimeConnected
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                  : 'bg-slate-900 text-slate-300 border-slate-700'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  syncStatus.realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                }`}
+              />
+              <span>{syncStatus.realtimeConnected ? 'Realtime Actif' : 'Realtime En attente'}</span>
+            </span>
+            {syncStatus.phase === 'error' && syncStatus.lastError && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-600 font-bold">
+                Erreur : {syncStatus.lastError}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -637,56 +534,56 @@ ON CONFLICT (id) DO UPDATE SET
       )}
 
       {/* SUB-TABS NAVIGATION */}
-      <div className="flex items-center gap-2 border-b border-slate-800 pb-3 text-sm">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 border-b border-slate-800 pb-3 text-xs sm:text-sm max-w-full overflow-x-auto">
         <button
           type="button"
           onClick={() => setActiveSubTab('status')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-colors ${
+          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'status'
               ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Settings className="w-4 h-4 text-emerald-400" />
+          <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
           <span>Configuration &amp; Clés</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('sql')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-colors ${
+          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'sql'
               ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Terminal className="w-4 h-4 text-sky-400" />
+          <Terminal className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
           <span>Générateur SQL &amp; Tables</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('sync')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-colors ${
+          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'sync'
               ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <RefreshCw className="w-4 h-4 text-indigo-400" />
-          <span>Synchronisation Bidirectionnelle</span>
+          <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-400" />
+          <span>Synchronisation</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('guide')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-colors ${
+          className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'guide'
               ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Info className="w-4 h-4 text-amber-400" />
+          <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
           <span>Guide en 3 Étapes</span>
         </button>
       </div>

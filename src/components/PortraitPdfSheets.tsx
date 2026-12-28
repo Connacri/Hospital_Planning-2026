@@ -254,6 +254,7 @@ const TableQuickActionToolbar: React.FC<{
   onCustomSort,
   onCustomOrganizer,
 }) => {
+  if (readOnly) return null;
   return (
     <div
       data-no-print="true"
