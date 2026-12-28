@@ -60,7 +60,7 @@ export const MonthHistoryModal: React.FC<MonthHistoryModalProps> = ({
     }
   }, [isOpen]);
 
-  const activeMonthName = currentConfig.guardMonthName || 'Octobre 2026';
+  const activeMonthName = currentConfig.guardMonthName || 'Planning';
   const isCurrentModificatif = !!currentConfig.isModificatif;
 
   // Filtered list

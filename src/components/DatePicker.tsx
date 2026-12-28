@@ -17,7 +17,7 @@ export interface DatePickerProps {
   startDate: string; // ISO "YYYY-MM-DD"
   endDate: string; // ISO "YYYY-MM-DD"
   onChange: (startDate: string, endDate: string, durationDays: number) => void;
-  activePlanningMonth?: string; // e.g. "Octobre 2026"
+  activePlanningMonth?: string; // e.g. "Novembre 2026"
   className?: string;
   initialMode?: 'date_to_date' | 'date_plus_days';
 }
@@ -81,7 +81,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   startDate,
   endDate,
   onChange,
-  activePlanningMonth = 'Octobre 2026',
+  activePlanningMonth = '',
   className = '',
   initialMode = 'date_plus_days',
 }) => {

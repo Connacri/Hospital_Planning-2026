@@ -52,7 +52,7 @@ Pré-marqués automatiquement lors de la création d'un mois :
 
 ## 3. Cycles de travail & continuité mathématique multi-mois
 
-La date de référence (offset `0`) est le **1er Octobre 2026**.  
+Le repère mathématique interne (offset `0`) est fixé au **01/10/2026** uniquement pour calculer la continuité des cycles (ce n'est **pas** une base de données officielle).  
 Pour tout nouveau mois `(year, monthIndex)` :
 ```text
 cumulativeOffsetDays = nombre de jours écoulés entre le 01/10/2026 et le 01/<mois>/<année>
@@ -190,6 +190,7 @@ Pour chaque agent :
 ## 9. Persistance & synchronisation des données (Supabase)
 
 - **Source de vérité unique** : Supabase PostgreSQL + WebSocket **Realtime** (aucune base locale IndexedDB / LocalStorage métier).
+- **Règle d'or de la base officielle** : la **base officielle est toujours la dernière sauvegarde enregistrée dans Supabase**. Il n'existe **aucune base officielle codée en dur** (plus de réinitialisation ni de pré-chargement « Octobre 2026 »), et le démarrage ne pousse jamais de données fictives ou figées pour écraser ou initialiser la base.
 - **Tables utilisées** :
   - `objectbox_sync_snapshots` (enveloppe JSONB canonique atomique : config, personnel, congés globaux, historique des mois, archives mensuelles, statut de validation)
   - `hospital_config` (configuration relationnelle singleton `id = 1`)

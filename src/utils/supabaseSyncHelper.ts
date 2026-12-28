@@ -774,7 +774,8 @@ function isFullCloudEnvelope(value: unknown): value is FullCloudEnvelope {
 
 /**
  * Charge l'intégralité de l'état directement depuis Supabase (source unique).
- * Si Supabase est vide et `seedIfEmpty` est vrai, y initialise automatiquement les données de départ.
+ * La base officielle est toujours la dernière sauvegarde enregistrée dans Supabase :
+ * aucune donnée codée en dur n'est jamais envoyée pour écraser ou initialiser la base.
  */
 export async function pullFullStateFromSupabase(options?: {
   seedIfEmpty?: boolean;
@@ -921,39 +922,7 @@ export async function pullFullStateFromSupabase(options?: {
     const staffRows = staffRes.data || [];
 
     if (staffRows.length === 0) {
-      // Base Supabase vide : si demandé, on y déploie automatiquement la configuration initiale
-      if (options?.seedIfEmpty) {
-        hasHydratedFromSupabase = true;
-        const pushRes = await pushFullStateToSupabase(
-          objectBoxStore.getSnapshot(),
-          'Initialisation de la base Supabase'
-        );
-        if (pushRes.success) {
-          const snap = objectBoxStore.getSnapshot();
-          return {
-            success: true,
-            configured: true,
-            seeded: true,
-            summary: {
-              monthName: snap.config.guardMonthName || 'Octobre 2026',
-              staffCount: snap.staffBox.length,
-              historyCount: objectBoxStore.getMonthHistory().length,
-              leavesCount: objectBoxStore.getAllStaffLeaves().length,
-              archivesCount: objectBoxStore.getMonthlyArchives().length,
-              validationStatus: objectBoxStore.getValidationStatus(),
-              updatedAt: new Date().toISOString(),
-            },
-            message: 'Base Supabase initialisée avec le planning de départ.',
-          };
-        }
-        return {
-          success: false,
-          configured: true,
-          message: pushRes.message,
-        };
-      }
-
-      const emptyMsg = 'Aucune donnée trouvée sur Supabase.';
+      const emptyMsg = 'Aucune sauvegarde trouvée sur Supabase.';
       updateSyncStatus({ phase: 'synced', lastError: null, lastEventLabel: emptyMsg });
       return {
         success: false,

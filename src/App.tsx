@@ -185,17 +185,13 @@ export default function App() {
       setIsPullingSupabase(true);
       setWelcomeError(null);
       try {
-        const result = await pullFullStateFromSupabase({ seedIfEmpty: true });
+        const result = await pullFullStateFromSupabase({ seedIfEmpty: false });
         if (cancelled) return;
         if (result.success) {
           setWelcomeSource('supabase');
           setWelcomeSavedAt(result.summary?.updatedAt || new Date().toISOString());
           setWelcomeError(null);
-          showToast(
-            result.seeded
-              ? `Base Supabase initialisée : ${result.summary?.monthName || 'OK'}`
-              : `Chargé depuis Supabase : ${result.summary?.monthName || 'OK'}`
-          );
+          showToast(`Chargé depuis Supabase : ${result.summary?.monthName || 'OK'}`);
         } else {
           setWelcomeSource('error');
           setWelcomeError(result.message);
@@ -283,7 +279,7 @@ export default function App() {
     return {
       source: welcomeSource,
       realtimeConnected: supabaseStatus.realtimeConnected,
-      monthName: config.guardMonthName || 'Octobre 2026',
+      monthName: config.guardMonthName || 'Aucun mois chargé',
       isModificatif: Boolean(config.isModificatif),
       staffCount: staffList.length,
       historyCount: objectBoxStore.getMonthHistory().length,
@@ -661,11 +657,6 @@ export default function App() {
     );
   };
 
-  const handleLoadOctober2026 = () => {
-    objectBoxStore.loadOctoberPreset();
-    showToast("Planning officiel d'Octobre 2026 (Base) rechargé avec succès !");
-  };
-
   const handleCreateNextMonth = (isModificatif = false) => {
     const next = objectBoxStore.createNextMonth(isModificatif);
     showToast(`Planning du mois de ${next.monthName} créé avec succès en continuité perpétuelle des équipes !`);
@@ -856,24 +847,29 @@ export default function App() {
     showToast(t.deleteRow + ' âœ“');
   };
 
-  const handleResetDefaults = () => {
-    objectBoxStore.resetToOriginalPdfs();
+  const handleResetDefaults = async () => {
     setShowResetConfirm(false);
-    showToast(t.resetDefaultData + ' âœ“');
+    const result = await pullFullStateFromSupabase({ seedIfEmpty: false });
+    showToast(result.success ? 'Dernière sauvegarde officielle rechargée depuis Supabase.' : result.message);
   };
 
-  const handleWipeData = () => {
-    objectBoxStore.resetToOriginalPdfs();
+  const handleWipeData = async () => {
     setShowWipeConfirm(false);
-    showToast('Données réinitialisées et synchronisées vers Supabase.');
+    const result = await pullFullStateFromSupabase({ seedIfEmpty: false });
+    showToast(result.success ? 'État rechargé depuis la dernière sauvegarde Supabase.' : result.message);
   };
 
   // Export JSON Snapshot
   const handleExportJson = () => {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(snapshot, null, 2));
     const downloadAnchor = document.createElement('a');
+    const monthSlug = (config.guardMonthName || 'Planning')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `EH_Ain_El_Turck_Planning_Oct2026_ObjectBox_${new Date().toISOString().split('T')[0]}.json`);
+    downloadAnchor.setAttribute('download', `EH_Ain_El_Turck_${monthSlug}_Supabase_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -1128,7 +1124,7 @@ class HospitalPdfGenerator {
               ),
               pw.SizedBox(height: 16),
               pw.Text(
-                "TABLEAU D'ACTIVITÉ DU MOIS D'OCTOBRE 2026",
+                "TABLEAU D'ACTIVITÉ MENSUEL",
                 style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 14),
               ),
               pw.SizedBox(height: 12),
@@ -1158,7 +1154,7 @@ class HospitalPdfGenerator {
 
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) async => doc.save(),
-      name: 'EH_Ain_El_Turck_Planning_Oct2026.pdf',
+      name: 'EH_Ain_El_Turck_Planning.pdf',
     );
   }
 }
@@ -1234,7 +1230,7 @@ class HospitalPdfGenerator {
                     className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors shrink-0 shadow-xs"
                   >
                     <Calendar className="w-3 h-3 text-rose-500" />
-                    <span>{config.guardMonthName || 'Octobre 2026'}</span>
+                    <span>{config.guardMonthName || 'Planning'}</span>
                   </button>
                 </div>
                 <p className="text-[10.5px] text-slate-400 truncate">
@@ -1572,7 +1568,6 @@ class HospitalPdfGenerator {
               isModificatif={config.isModificatif}
               onToggleModificatif={handleToggleModificatif}
               onOpenModificatifModal={() => setIsModificatifModalOpen(true)}
-              onLoadOctoberPreset={handleLoadOctober2026}
               onCreateNextMonth={() => handleCreateNextMonth(false)}
               onOpenMonthHistory={() => setIsMonthHistoryModalOpen(true)}
               onOpenCreateMonthModal={() => setIsCreateMonthModalOpen(true)}
@@ -2425,7 +2420,7 @@ class HospitalPdfGenerator {
               <span>{t.deleteAccountTitle}</span>
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Êtes-vous sûr de vouloir effacer le stockage local ObjectBox et réinitialiser tous les plannings ?
+              Êtes-vous sûr de vouloir annuler les modifications non synchronisées et recharger la dernière sauvegarde officielle depuis Supabase ?
             </p>
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-2">
               <button
@@ -2545,7 +2540,7 @@ class HospitalPdfGenerator {
       <CreateMonthModal
         isOpen={isCreateMonthModalOpen}
         onClose={() => setIsCreateMonthModalOpen(false)}
-        currentMonthName={config.guardMonthName || 'Octobre 2026'}
+        currentMonthName={config.guardMonthName || ''}
         onSelectMonth={(year, monthIndex, isModif) => {
           handleSelectMonth(year, monthIndex, !!isModif);
         }}
@@ -2635,7 +2630,7 @@ class HospitalPdfGenerator {
           </div>
           <div className="flex items-center gap-4">
             <span>{supabaseStatus.realtimeConnected ? 'Supabase Realtime Actif' : 'Supabase PostgreSQL'}</span>
-            <span>{config.guardMonthName || "Mois d'Octobre 2026"}</span>
+            <span>{config.guardMonthName || 'Aucune sauvegarde chargée'}</span>
           </div>
         </div>
       </footer>

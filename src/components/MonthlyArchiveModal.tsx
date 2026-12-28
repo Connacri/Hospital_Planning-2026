@@ -48,7 +48,7 @@ export const MonthlyArchiveModal: React.FC<MonthlyArchiveModalProps> = ({
   );
 
   const [archiveName, setArchiveName] = useState(
-    currentConfig.guardMonthName || "Mois d'Octobre 2026"
+    currentConfig.guardMonthName || 'Planning'
   );
   const [nextMonthInput, setNextMonthInput] = useState("Novembre 2026");
 
@@ -163,7 +163,7 @@ export const MonthlyArchiveModal: React.FC<MonthlyArchiveModalProps> = ({
                 type="text"
                 value={archiveName}
                 onChange={(e) => setArchiveName(e.target.value)}
-                placeholder="Nom de l'archive (ex. Octobre 2026 - Version Finale)"
+                placeholder="Nom de l'archive (ex. Planning mensuel - Version Finale)"
                 className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white flex-1 focus:outline-none focus:border-sky-500"
               />
               <button

@@ -674,7 +674,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
   return (
     <div className="flex flex-col items-center gap-8 print-only-container">
       {/* =====================================================================
-          PDF 1 — PAGE 1: Planning des Médecins « Mois d'Octobre 2026 »
+          PDF 1 — PAGE 1: Planning des Médecins
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p1') &&
         doctorChunksP1.map((chunk, chunkIdx) => (
@@ -982,7 +982,7 @@ export const PortraitPdfSheets: React.FC<PortraitPdfSheetsProps> = ({
         ))}
 
       {/* =====================================================================
-          PDF 1 — PAGE 2: La liste du personnel médical du mois d'Octobre 2026
+          PDF 1 — PAGE 2: La liste du personnel médical
          ===================================================================== */}
       {(activeSubPage === 'all' || activeSubPage === 'p2') &&
         doctorChunksP2.map((chunk, chunkIdx) => (

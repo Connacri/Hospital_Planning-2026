@@ -114,7 +114,7 @@ export const StaffLeaveAssignmentModal: React.FC<StaffLeaveAssignmentModalProps>
 
   const todayLabel = useMemo(() => formatTodayFrench(), []);
   const daysInCurrentMonth = config.daysColumns?.length || 31;
-  const monthName = config.guardMonthName || 'Octobre 2026';
+  const monthName = config.guardMonthName || 'Planning';
 
   // Agent selection
   const [categoryFilter, setCategoryFilter] = useState<StaffCategory | 'all'>(initialCategory);

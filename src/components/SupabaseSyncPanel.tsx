@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS public.${config.tableNameConfig || 'hospital_config'}
     ministry_header TEXT NOT NULL DEFAULT 'MINISTÈRE DE LA SANTÉ, DE LA POPULATION ET DE LA RÉFORME HOSPITALIÈRE',
     hospital_header TEXT NOT NULL DEFAULT 'Établissement Hospitalier d''Aïn El Türck - Dr. Medjber Tami',
     unit_title TEXT NOT NULL DEFAULT 'Unité : Service de Rhumatologie',
-    guard_month_name TEXT NOT NULL DEFAULT 'Octobre 2026',
+    guard_month_name TEXT NOT NULL DEFAULT '',
     guard_month_offset_days INT NOT NULL DEFAULT 0,
     is_modificatif BOOLEAN NOT NULL DEFAULT false,
     city_date_portrait TEXT NOT NULL DEFAULT 'fait à Aïn el Türck le : 26/09/2026',
@@ -209,7 +209,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.${config.tableNameLeaves ||
     });
 
     return `-- =====================================================================
--- INSERTION DES 34 AGENTS ET DE LA CONFIGURATION (OCTOBRE 2026) DANS SUPABASE
+-- INSERTION DES AGENTS ET DE LA CONFIGURATION ACTIVE DANS SUPABASE
 -- =====================================================================
 
 -- Insertion ou mise à jour de la configuration de l'établissement
@@ -224,7 +224,7 @@ INSERT INTO public.${config.tableNameConfig || 'hospital_config'} (
     '${hospitalConfig.ministryHeader.replace(/'/g, "''")}',
     '${hospitalConfig.hospitalHeader.replace(/'/g, "''")}',
     '${hospitalConfig.unitTitle.replace(/'/g, "''")}',
-    '${(hospitalConfig.guardMonthName || 'Octobre 2026').replace(/'/g, "''")}',
+    '${(hospitalConfig.guardMonthName || 'Planning').replace(/'/g, "''")}',
     ${hospitalConfig.guardMonthOffsetDays || 0},
     ${hospitalConfig.isModificatif ? 'true' : 'false'},
     '${hospitalConfig.cityDatePortrait.replace(/'/g, "''")}',
@@ -776,7 +776,7 @@ ON CONFLICT (id) DO UPDATE SET
                 <div className="flex justify-between items-center py-1">
                   <span className="text-slate-400">Mois Actuel :</span>
                   <span className="font-bold text-white font-mono">
-                    {hospitalConfig.guardMonthName || 'Octobre 2026'}
+                    {hospitalConfig.guardMonthName || 'Aucune sauvegarde chargée'}
                   </span>
                 </div>
               </div>

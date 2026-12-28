@@ -119,7 +119,7 @@ export interface HospitalDocumentConfig {
     pdf2Page3?: boolean;
     pdf2Page5?: boolean;
   };
-  currentPreset?: 'april_2026' | 'january_2026' | 'october_2026' | 'custom';
+  currentPreset?: 'custom';
   // PDF 1 (Portrait) titles & metadata
   pdf1Page1Title: string;
   pdf1Page1Subtitle: string;
@@ -349,20 +349,6 @@ export interface ObjectBoxDatabaseSnapshot {
 
 // Mode Supabase uniquement : aucune clé de stockage local de données n'est utilisée.
 
-const FRENCH_DOW_OCT_2026: string[] = [
-  'JEU', 'VEN', 'SAM', 'DIM', 'LUN', 'MAR', 'MER'
-];
-
-export function buildOctober2026Days(): DayColumnMeta[] {
-  const cols: DayColumnMeta[] = [];
-  for (let d = 1; d <= 31; d++) {
-    const dow = FRENCH_DOW_OCT_2026[(d - 1) % 7];
-    const isBlackColumn = dow === 'VEN' || dow === 'SAM';
-    cols.push({ day: d, dow, isBlackColumn });
-  }
-  return cols;
-}
-
 /**
  * Helper to retrieve maternity leave span for a staff entity
  */
@@ -477,16 +463,17 @@ export function buildDaysColumnsForMonth(year: number, monthIndex: number): DayC
 }
 
 /**
- * Extrait l'année et l'index du mois (0..11) à partir d'un libellé comme "Octobre 2026" ou "Novembre 2026 (Modificatif)"
+ * Extrait l'année et l'index du mois (0..11) à partir d'un libellé comme "Novembre 2026" ou "Décembre 2026 (Modificatif)"
  */
 export function parseCurrentMonthYear(guardMonthName?: string): { year: number; monthIndex: number; monthLabel: string } {
-  const name = guardMonthName || 'Octobre 2026';
+  const now = new Date();
+  const name = guardMonthName || `${FRENCH_MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
   const yMatch = name.match(/\d{4}/);
-  const year = yMatch ? parseInt(yMatch[0], 10) : 2026;
+  const year = yMatch ? parseInt(yMatch[0], 10) : now.getFullYear();
   const foundIdx = FRENCH_MONTH_NAMES.findIndex((m) =>
     name.toLowerCase().includes(m.toLowerCase())
   );
-  const monthIndex = foundIdx !== -1 ? foundIdx : 9; // 9 = Octobre par défaut
+  const monthIndex = foundIdx !== -1 ? foundIdx : now.getMonth();
   return { year, monthIndex, monthLabel: FRENCH_MONTH_NAMES[monthIndex] };
 }
 
@@ -551,7 +538,10 @@ export function calculateMonthDateOverlap(
 /**
  * Standard 08h-16h schedule: F on jours fériés, RE on Ven-Sam, N on Dim-Jeu (sauf équipes de garde et hygiène)
  */
-export function buildStandard08h16hActivity(daysInMonth = 31, daysColumns = buildOctober2026Days()): Record<number, string> {
+export function buildStandard08h16hActivity(
+  _daysInMonth?: number,
+  daysColumns: DayColumnMeta[] = buildDaysColumnsForMonth(new Date().getFullYear(), new Date().getMonth())
+): Record<number, string> {
   const map: Record<number, string> = {};
   for (const col of daysColumns) {
     if (col.isHoliday) {
@@ -934,10 +924,16 @@ export function detectGuardTeamLeaveConflicts(
 }
 
 /**
- * Create official October 2026 snapshot matching the user's provided PDF documents
+ * État initial neutre (vide) utilisé uniquement avant le chargement de la dernière sauvegarde Supabase.
+ * La base officielle est toujours la dernière sauvegarde enregistrée dans Supabase.
  */
-export function createOctober2026Snapshot(): ObjectBoxDatabaseSnapshot {
-  const daysColumns = buildOctober2026Days();
+export function createEmptySnapshot(): ObjectBoxDatabaseSnapshot {
+  const now = new Date();
+  const year = now.getFullYear();
+  const monthIndex = now.getMonth();
+  const monthName = `${FRENCH_MONTH_NAMES[monthIndex]} ${year}`;
+  const daysColumns = buildDaysColumnsForMonth(year, monthIndex);
+  const dateFr = now.toLocaleDateString('fr-FR');
 
   const config: HospitalDocumentConfig = {
     id: 1,
@@ -955,30 +951,28 @@ export function createOctober2026Snapshot(): ObjectBoxDatabaseSnapshot {
       pdf2Page3: false,
       pdf2Page5: false,
     },
-    currentPreset: 'october_2026',
-    // PDF 1 (Portrait)
-    pdf1Page1Title: "Planning des Médecins « Mois d'Octobre 2026 »",
+    currentPreset: 'custom',
+    pdf1Page1Title: `Planning des Médecins « Mois de ${monthName} »`,
     pdf1Page1Subtitle: 'DE 8H À 16H',
     pdf1Page1Columns: ['Nom et Prénom', 'Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi'],
     pdf1Page1Obs: 'OBS : Journée de RCP tous les Mardis à 11 h',
-    pdf1Page2Title: "La liste du personnel médical du mois d'Octobre 2026",
+    pdf1Page2Title: `La liste du personnel médical du mois de ${monthName}`,
     pdf1Page2Subtitle: 'DE 8H À 16H',
     pdf1Page2Columns: ['Nom et Prénom', 'Fonction', 'O.B.S'],
-    pdf1Page3Title: "Planning du Personnel Paramédical du Mois d'Octobre 2026",
+    pdf1Page3Title: `Planning du Personnel Paramédical du Mois de ${monthName}`,
     pdf1Page3Columns: ['Horaire', 'Nom et Prénom', 'Fonction', 'OBS'],
     pdf1Page3Obs08h16h: '',
     pdf1Page3Obs16h: '',
     pdf1Page3Obs12h: '',
-    // PDF 2 (Landscape)
-    pdf2Page1Title: "TABLEAU D'ACTIVITÉ DU MOIS D'OCTOBRE 2026 | 08h–16h — Personnel Médical",
-    pdf2Page2Title: "TABLEAU D'ACTIVITÉ DU MOIS D'OCTOBRE 2026 | 08h–16h",
-    pdf2Page3Title: "TABLEAU D'ACTIVITÉ DU MOIS D'OCTOBRE 2026 | 16h",
-    pdf2Page5Title: "TABLEAU D'ACTIVITÉ DU MOIS D'OCTOBRE 2026 | Agents d'Hygiène — 12h",
+    pdf2Page1Title: `TABLEAU D'ACTIVITÉ DU MOIS DE ${monthName.toUpperCase()} | 08h–16h — Personnel Médical`,
+    pdf2Page2Title: `TABLEAU D'ACTIVITÉ DU MOIS DE ${monthName.toUpperCase()} | 08h–16h`,
+    pdf2Page3Title: `TABLEAU D'ACTIVITÉ DU MOIS DE ${monthName.toUpperCase()} | 16h`,
+    pdf2Page5Title: `TABLEAU D'ACTIVITÉ DU MOIS DE ${monthName.toUpperCase()} | Agents d'Hygiène — 12h`,
     pdf2NameColHeader: 'Nom et Prénom',
     pdf2GradeColHeader: 'Grade',
     pdf2TeamColHeader: 'Équipe',
-    cityDatePortrait: 'fait à Aïn el Türck le : 26/09/2026',
-    cityDateLandscape: 'Fait à Aïn el Türck le : 26/09/2026',
+    cityDatePortrait: `fait à Aïn el Türck le : ${dateFr}`,
+    cityDateLandscape: `Fait à Aïn el Türck le : ${dateFr}`,
     legendItems: [
       'Jour',
       'Nuit',
@@ -991,7 +985,7 @@ export function createOctober2026Snapshot(): ObjectBoxDatabaseSnapshot {
     ],
     leaveTypes: [...DEFAULT_LEAVE_TYPES],
     guardRotationOrder: ['A', 'D', 'B', 'E', 'C'],
-    guardMonthName: 'Octobre 2026',
+    guardMonthName: monthName,
     guardMonthOffsetDays: 0,
     nbNotice: "Toutes modifications de programme ne doivent se faire qu'après accord de la direction",
     signaturesPortrait: ['Le Médecin chef', 'Le Surveillant Médical', 'DAPM', 'Le Directeur Général'],
@@ -1000,545 +994,12 @@ export function createOctober2026Snapshot(): ObjectBoxDatabaseSnapshot {
     staffLeaves: [],
   };
 
-  const emptyWeekly: DoctorWeeklySchedule = {
-    dimanche: 'SERVICE',
-    lundi: 'SERVICE',
-    mardi: 'SERVICE',
-    mercredi: 'SERVICE',
-    jeudi: 'SERVICE',
-  };
-
-  const octNormal = buildStandard08h16hActivity(31, daysColumns);
-
-  const staffBox: StaffEntity[] = [
-    // 1. PERSONNEL MÉDICAL (6 Médecins)
-    {
-      id: 1,
-      fullName: 'Medjadi Mohsine',
-      category: 'medical',
-      rolePortrait: 'Médecin Chef Rhumatologue',
-      gradeLandscape: 'Médecin Chef Rhumatologue',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 1,
-      landscapeOrder: 1,
-      weeklySchedule: {
-        dimanche: 'Service Biothérapie',
-        lundi: 'DMO',
-        mardi: 'Visite Générale',
-        mercredi: 'Consultation\nE.P.S.P BenSmir',
-        jeudi: 'Journée\nPédagogique',
-      },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 2,
-      fullName: 'Ouadah Souad',
-      category: 'medical',
-      rolePortrait: 'Médecin Principal en Rhumatologie',
-      gradeLandscape: 'Médecin Principal en Rhumatologie',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 2,
-      landscapeOrder: 2,
-      weeklySchedule: {
-        dimanche: 'Journée\nPédagogique',
-        lundi: 'Consultation\nE.P.S.P Mers El Kebir',
-        mardi: 'Visite Générale',
-        mercredi: 'DMO',
-        jeudi: 'Service Biothérapie',
-      },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 3,
-      fullName: 'Tlemsani Naziha',
-      category: 'medical',
-      rolePortrait: 'Médecin Généraliste Principal',
-      gradeLandscape: 'Médecin Généraliste',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 3,
-      landscapeOrder: 3,
-      weeklySchedule: {
-        dimanche: 'SERVICE',
-        lundi: 'SERVICE',
-        mardi: 'Consultation\nE.P.S.P BenSmir',
-        mercredi: 'SERVICE',
-        jeudi: 'SERVICE',
-      },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 4,
-      fullName: 'Boumazouzi Hind',
-      category: 'medical',
-      rolePortrait: 'Médecin Généraliste Principal',
-      gradeLandscape: 'Médecin Généraliste',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 4,
-      landscapeOrder: 4,
-      weeklySchedule: {
-        dimanche: 'SERVICE',
-        lundi: 'SERVICE',
-        mardi: 'Visite Générale',
-        mercredi: 'SERVICE',
-        jeudi: 'SERVICE',
-      },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 5,
-      fullName: 'Benrahal Yasmina',
-      category: 'medical',
-      rolePortrait: 'Médecin Généraliste',
-      gradeLandscape: 'Médecin Généraliste',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 5,
-      landscapeOrder: 5,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 6,
-      fullName: 'Chouchelamane Soumia',
-      category: 'medical',
-      rolePortrait: 'Médecin Généraliste',
-      gradeLandscape: 'Médecin Généraliste',
-      obsPortrait: '08h-16h',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 6,
-      landscapeOrder: 6,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-
-    // 2. PERSONNEL PARAMÉDICAL 08h-16h (10 Agents)
-    {
-      id: 7,
-      fullName: 'Kerarma Djelloul',
-      category: 'paramedical_day',
-      rolePortrait: 'I.SSP Surveillant Médical',
-      gradeLandscape: 'I.SSP Surveillant Médical',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 1,
-      landscapeOrder: 1,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 8,
-      fullName: 'Meddah Fadela',
-      category: 'paramedical_day',
-      rolePortrait: 'Psychologue',
-      gradeLandscape: 'Psychologue',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 2,
-      landscapeOrder: 2,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 9,
-      fullName: 'Behloul Zahra',
-      category: 'paramedical_day',
-      rolePortrait: 'Administrateur',
-      gradeLandscape: 'Administrateur',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 3,
-      landscapeOrder: 3,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 10,
-      fullName: 'Baoud Kholoud',
-      category: 'paramedical_day',
-      rolePortrait: 'Agent de bureau',
-      gradeLandscape: 'Agent de bureau',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 5,
-      landscapeOrder: 4,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 11,
-      fullName: 'Zalegh Fatima',
-      category: 'paramedical_day',
-      rolePortrait: 'Agent de bureau',
-      gradeLandscape: 'Agent de bureau',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 4,
-      landscapeOrder: 5,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 12,
-      fullName: 'Naamoun Sarra',
-      category: 'paramedical_day',
-      rolePortrait: 'Chargée de pharmacie',
-      gradeLandscape: 'Chargée de pharmacie',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 6,
-      landscapeOrder: 6,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 13,
-      fullName: 'Djaziri Cherifa',
-      category: 'paramedical_day',
-      rolePortrait: 'Chargé de pharmacie',
-      gradeLandscape: 'Chargé de pharmacie',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 9,
-      landscapeOrder: 7,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 14,
-      fullName: 'Rahmani Ibtissem',
-      category: 'paramedical_day',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 7,
-      landscapeOrder: 8,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 15,
-      fullName: 'Kassab Hichem',
-      category: 'paramedical_day',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 8,
-      landscapeOrder: 9,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-    {
-      id: 16,
-      fullName: 'Hellal Merouane',
-      category: 'paramedical_day',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '08h-16h',
-      teamGroup: '',
-      portraitOrder: 10,
-      landscapeOrder: 10,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: { ...octNormal },
-    },
-
-    // 3. PARAMÉDICAL GARDE 16h (16 Agents, Groupes A, B, C, D, E)
-    // Groupe A
-    {
-      id: 17,
-      fullName: 'Bakhouche Sarra',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'A',
-      portraitOrder: 1,
-      landscapeOrder: 1,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('A', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 18,
-      fullName: 'Behloul Sihem',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'A',
-      portraitOrder: 2,
-      landscapeOrder: 2,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('A', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 19,
-      fullName: 'Bouabida Ikram',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'A',
-      portraitOrder: 3,
-      landscapeOrder: 3,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('A', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 20,
-      fullName: 'Ben Kara Ahmed',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'A',
-      portraitOrder: 4,
-      landscapeOrder: 4,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('A', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-
-    // Groupe B
-    {
-      id: 21,
-      fullName: 'Kadri Karima',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'B',
-      portraitOrder: 5,
-      landscapeOrder: 5,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('B', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 22,
-      fullName: 'Hiadsi Souad',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'B',
-      portraitOrder: 6,
-      landscapeOrder: 6,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('B', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 23,
-      fullName: 'Belhadj kacem fatima',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'B',
-      portraitOrder: 7,
-      landscapeOrder: 7,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('B', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-
-    // Groupe C
-    {
-      id: 24,
-      fullName: 'Chaabane Abdelhamid',
-      category: 'paramedical_guard',
-      rolePortrait: 'infirmier major',
-      gradeLandscape: 'infirmier major',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'C',
-      portraitOrder: 8,
-      landscapeOrder: 8,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('C', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 25,
-      fullName: 'Mahdjoubi Sami',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'C',
-      portraitOrder: 9,
-      landscapeOrder: 9,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('C', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 26,
-      fullName: 'Belarbi Mohamed',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'C',
-      portraitOrder: 10,
-      landscapeOrder: 10,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('C', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 27,
-      fullName: 'Bouderouez Fatiha',
-      category: 'paramedical_guard',
-      rolePortrait: 'IDE',
-      gradeLandscape: 'IDE',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'C',
-      portraitOrder: 11,
-      landscapeOrder: 11,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('C', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-
-    // Groupe D
-    {
-      id: 28,
-      fullName: 'Hamdi Souad',
-      category: 'paramedical_guard',
-      rolePortrait: 'IDE',
-      gradeLandscape: 'IDE',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'D',
-      portraitOrder: 12,
-      landscapeOrder: 12,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('D', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-    {
-      id: 29,
-      fullName: 'Moussa Hadjar',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'D',
-      portraitOrder: 13,
-      landscapeOrder: 13,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('D', ['A', 'D', 'B', 'E', 'C'], 0, 31),
-    },
-
-    // Groupe E
-    {
-      id: 30,
-      fullName: 'Guerle Mohamed Yacine',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'E',
-      portraitOrder: 16,
-      landscapeOrder: 14,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('E', ['A', 'D', 'B', 'E', 'C'], 0, 31, false),
-    },
-    {
-      id: 31,
-      fullName: 'Isselma Mohamed Nabi',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS',
-      gradeLandscape: 'ATS',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'E',
-      portraitOrder: 15,
-      landscapeOrder: 15,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('E', ['A', 'D', 'B', 'E', 'C'], 0, 31, false),
-    },
-    {
-      id: 32,
-      fullName: 'Bouaziz Nacer',
-      category: 'paramedical_guard',
-      rolePortrait: 'ATS principal',
-      gradeLandscape: 'ATS principal',
-      obsPortrait: '',
-      horaireBlock: '16h',
-      teamGroup: 'E',
-      portraitOrder: 14,
-      landscapeOrder: 16,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildContinuousGuard16hActivity('E', ['A', 'D', 'B', 'E', 'C'], 0, 31, true),
-    },
-
-    // 4. AGENTS D'HYGIÈNE 12h (2 Agents)
-    {
-      id: 33,
-      fullName: 'Mohand Fatiha',
-      category: 'hygiene',
-      rolePortrait: "Agent d'hygiène",
-      gradeLandscape: "Agent d'hygiène",
-      obsPortrait: '',
-      horaireBlock: '12h',
-      teamGroup: '',
-      portraitOrder: 1,
-      landscapeOrder: 1,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildHygiene12hActivity(false, 31),
-    },
-    {
-      id: 34,
-      fullName: 'Touati Fatima',
-      category: 'hygiene',
-      rolePortrait: "Agent d'hygiène",
-      gradeLandscape: "Agent d'hygiène",
-      obsPortrait: '',
-      horaireBlock: '12h',
-      teamGroup: '',
-      portraitOrder: 2,
-      landscapeOrder: 2,
-      weeklySchedule: { ...emptyWeekly },
-      dailyActivity: buildHygiene12hActivity(true, 31),
-    },
-  ];
-
   return {
     version: 7,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now.toISOString(),
     config,
-    staffBox,
+    staffBox: [],
   };
-}
-
-export function createInitialSeedSnapshot(): ObjectBoxDatabaseSnapshot {
-  return createOctober2026Snapshot();
 }
 
 /**
@@ -1607,7 +1068,7 @@ export class ObjectBoxLocalStore {
 
   constructor() {
     purgeAllLegacyLocalDb();
-    this.snapshot = createOctober2026Snapshot();
+    this.snapshot = createEmptySnapshot();
     this.globalLeaves = this.snapshot.config.staffLeaves || [];
   }
 
@@ -1645,16 +1106,6 @@ export class ObjectBoxLocalStore {
   getIntegrityReport(): DatabaseIntegrityReport {
     const { report } = auditAndRepairSnapshot(this.snapshot);
     return report;
-  }
-
-  /**
-   * Rétablit instantanément la base officielle du Service (Octobre 2026)
-   */
-  restoreOfficialBaseline(): void {
-    const seed = createOctober2026Snapshot();
-    this.snapshot = seed;
-    this.persistAsync(seed);
-    this.notify();
   }
 
   private isRestoringCloudFlag = false;
@@ -2297,35 +1748,26 @@ export class ObjectBoxLocalStore {
     this.notify();
   }
 
-  resetToOriginalPdfs(): void {
-    this.snapshot = createOctober2026Snapshot();
-    this.persistAsync(this.snapshot);
-    this.saveCurrentToHistory('Octobre 2026', false);
-    this.notify();
-  }
-
-  loadOctoberPreset(): void {
-    this.snapshot = createOctober2026Snapshot();
-    this.persistAsync(this.snapshot);
-    this.saveCurrentToHistory('Octobre 2026', false);
-    this.notify();
-  }
-
   private monthHistory: MonthHistoryItem[] = [];
 
   private loadHistoryFromStorage(): MonthHistoryItem[] {
-    const seed = this.snapshot || createOctober2026Snapshot();
+    if (!this.snapshot || !Array.isArray(this.snapshot.staffBox) || this.snapshot.staffBox.length === 0) {
+      this.monthHistory = [];
+      return [];
+    }
+    const { year, monthIndex } = parseCurrentMonthYear(this.snapshot.config.guardMonthName);
+    const isModif = !!this.snapshot.config.isModificatif;
     const initialItem: MonthHistoryItem = {
-      id: 'month_2026_9_normal',
-      name: seed.config.guardMonthName || 'Octobre 2026',
-      year: 2026,
-      monthIndex: 9,
-      daysCount: seed.config.daysColumns?.length || 31,
-      isModificatif: !!seed.config.isModificatif,
+      id: `month_${year}_${monthIndex}_${isModif ? 'modif' : 'normal'}`,
+      name: this.snapshot.config.guardMonthName || `${FRENCH_MONTH_NAMES[monthIndex]} ${year}`,
+      year,
+      monthIndex,
+      daysCount: this.snapshot.config.daysColumns?.length || 31,
+      isModificatif: isModif,
       createdAt: new Date().toLocaleDateString('fr-FR'),
       updatedAt: new Date().toLocaleDateString('fr-FR'),
-      config: JSON.parse(JSON.stringify(seed.config)),
-      staffBox: JSON.parse(JSON.stringify(seed.staffBox)),
+      config: JSON.parse(JSON.stringify(this.snapshot.config)),
+      staffBox: JSON.parse(JSON.stringify(this.snapshot.staffBox)),
     };
     this.monthHistory = [initialItem];
     return [initialItem];
@@ -2347,19 +1789,15 @@ export class ObjectBoxLocalStore {
       typeof isModificatifOverride === 'boolean'
         ? isModificatifOverride
         : !!this.snapshot.config.isModificatif;
-    const baseMonthName = this.snapshot.config.guardMonthName || 'Octobre 2026';
+    const now = new Date();
+    const baseMonthName = this.snapshot.config.guardMonthName || `${FRENCH_MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
     const finalName =
       customName ||
       (isModif && !baseMonthName.toLowerCase().includes('modificatif')
         ? `${baseMonthName} (Modificatif)`
         : baseMonthName);
 
-    const yMatch = baseMonthName.match(/\d{4}/);
-    const year = yMatch ? parseInt(yMatch[0], 10) : 2026;
-    const mIdx = FRENCH_MONTH_NAMES.findIndex((m) =>
-      baseMonthName.toLowerCase().includes(m.toLowerCase())
-    );
-    const monthIndex = mIdx !== -1 ? mIdx : 9;
+    const { year, monthIndex } = parseCurrentMonthYear(baseMonthName);
 
     const record: MonthHistoryItem = {
       id: `month_${year}_${monthIndex}_${isModif ? 'modif' : 'normal'}`,
@@ -2400,7 +1838,8 @@ export class ObjectBoxLocalStore {
    */
   updateActiveMonthInHistorySilently(snap: ObjectBoxDatabaseSnapshot): void {
     if (!snap || !snap.config) return;
-    const baseMonthName = snap.config.guardMonthName || 'Octobre 2026';
+    const now = new Date();
+    const baseMonthName = snap.config.guardMonthName || `${FRENCH_MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
     const isModif = !!snap.config.isModificatif;
     const { year, monthIndex } = parseCurrentMonthYear(baseMonthName);
     const id = `month_${year}_${monthIndex}_${isModif ? 'modif' : 'normal'}`;
@@ -2617,15 +2056,14 @@ export class ObjectBoxLocalStore {
   }
 
   /**
-   * Crée un mois donné (ex: Novembre 2026, Décembre 2026, Janvier 2027...) en préservant
-   * la continuité mathématique parfaite des gardes et du personnel à partir d'Octobre 2026.
+   * Crée un mois donné en préservant la continuité mathématique des gardes.
    */
   createNewMonth(year: number, monthIndex: number, isModificatif = false): void {
     const monthName = `${FRENCH_MONTH_NAMES[monthIndex]} ${year}`;
     const daysColumns = buildDaysColumnsForMonth(year, monthIndex);
     const daysInMonth = daysColumns.length;
 
-    // Calcul de la continuité à partir de la référence 1er Octobre 2026 (base offset 0)
+    // Époque mathématique interne pour la continuité des cycles de garde (non liée à une base officielle)
     const baseTime = Date.UTC(2026, 9, 1);
     const targetFirstDayTime = Date.UTC(year, monthIndex, 1);
     const daysDiffFromBase = Math.round((targetFirstDayTime - baseTime) / 86400000);
@@ -2829,15 +2267,7 @@ export class ObjectBoxLocalStore {
    * Crée directement le mois suivant (+1 mois) en continuité perpétuelle
    */
   createNextMonth(isModificatif = false): { year: number; monthIndex: number; monthName: string } {
-    const currentName = this.snapshot.config.guardMonthName || 'Octobre 2026';
-    let year = 2026;
-    let monthIdx = 9; // 9 = Octobre
-    const yMatch = currentName.match(/\d{4}/);
-    if (yMatch) year = parseInt(yMatch[0], 10);
-    const foundIdx = FRENCH_MONTH_NAMES.findIndex((m) =>
-      currentName.toLowerCase().includes(m.toLowerCase())
-    );
-    if (foundIdx !== -1) monthIdx = foundIdx;
+    const { year, monthIndex: monthIdx } = parseCurrentMonthYear(this.snapshot.config.guardMonthName);
 
     let nextMonthIdx = monthIdx + 1;
     let nextYear = year;

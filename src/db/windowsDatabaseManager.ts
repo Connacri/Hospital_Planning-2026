@@ -7,7 +7,7 @@
  * Supabase PostgreSQL + Realtime constitue l'unique source de vérité.
  */
 
-import { ObjectBoxDatabaseSnapshot, createOctober2026Snapshot } from './objectboxEngine';
+import { ObjectBoxDatabaseSnapshot, createEmptySnapshot } from './objectboxEngine';
 
 const LEGACY_LOCAL_DB_KEYS = [
   'eh_ain_el_turck_objectbox_store_v1',
@@ -100,15 +100,13 @@ export function auditAndRepairSnapshot(
   const s = { ...snapshot };
 
   if (!s.config) {
-    const baseline = createOctober2026Snapshot();
-    s.config = baseline.config;
-    repairedIssues.push('Configuration principale rétablie aux normes hospitalières');
+    s.config = createEmptySnapshot().config;
+    repairedIssues.push('Configuration par défaut initialisée en attente de la dernière sauvegarde Supabase');
   }
 
-  if (!Array.isArray(s.staffBox) || s.staffBox.length === 0) {
-    const baseline = createOctober2026Snapshot();
-    s.staffBox = baseline.staffBox;
-    repairedIssues.push("Liste du personnel restaurée depuis l'état officiel (34 agents)");
+  if (!Array.isArray(s.staffBox)) {
+    s.staffBox = [];
+    repairedIssues.push('Liste du personnel vide — en attente de chargement depuis Supabase');
   }
 
   const validStaff = s.staffBox.map((staff, idx) => {
@@ -142,7 +140,7 @@ export function auditAndRepairSnapshot(
   const report: DatabaseIntegrityReport = {
     isHealthy: repairedIssues.length === 0,
     staffCount: s.staffBox.length,
-    monthName: s.config.guardMonthName || 'Octobre 2026',
+    monthName: s.config.guardMonthName || 'Planning',
     storageLayers: {
       supabaseOnly: true,
       localStorage: false,

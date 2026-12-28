@@ -19,6 +19,7 @@ import { DatabaseIntegrityReport } from '../db/windowsDatabaseManager';
 import {
   getSupabaseSyncStatus,
   isSupabaseConfigured,
+  pullFullStateFromSupabase,
   pushFullStateToSupabase,
 } from '../utils/supabaseSyncHelper';
 import hospitalLogo from '../assets/images/eh_ain_el_turck_logo.png';
@@ -65,15 +66,13 @@ export const WindowsSystemIntegrityModal: React.FC<WindowsSystemIntegrityModalPr
     showToast(result.message);
   };
 
-  const handleRestoreOfficialBaseline = () => {
-    if (
-      window.confirm(
-        'Voulez-vous rétablir la configuration officielle et la liste du personnel d\'Aïn El Türck (Octobre 2026) sur Supabase ? Les données actuelles seront réinitialisées.'
-      )
-    ) {
-      objectBoxStore.restoreOfficialBaseline();
-      refreshReport();
-      showToast('Base de données officielle E.H. Aïn El Türck rétablie et envoyée à Supabase.');
+  const handleReloadLatestSave = async () => {
+    setIsSyncingCloud(true);
+    const result = await pullFullStateFromSupabase({ seedIfEmpty: false });
+    setIsSyncingCloud(false);
+    refreshReport();
+    showToast(result.message);
+    if (result.success) {
       onClose();
     }
   };
@@ -260,11 +259,12 @@ export const WindowsSystemIntegrityModal: React.FC<WindowsSystemIntegrityModalPr
 
               <button
                 type="button"
-                onClick={handleRestoreOfficialBaseline}
-                className="flex items-center gap-1.5 px-3 py-2 bg-red-950/40 hover:bg-red-950/80 text-red-300 border border-red-800/60 rounded-lg font-medium transition-colors ml-auto"
+                onClick={handleReloadLatestSave}
+                disabled={isSyncingCloud || !configured}
+                className="flex items-center gap-1.5 px-3 py-2 bg-sky-950/60 hover:bg-sky-900/80 text-sky-200 border border-sky-700/70 rounded-lg font-medium transition-colors ml-auto disabled:opacity-50"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-red-400" />
-                <span>Réinitialiser Base Officielle (Octobre 2026)</span>
+                <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                <span>Recharger dernière sauvegarde Supabase</span>
               </button>
             </div>
           </div>

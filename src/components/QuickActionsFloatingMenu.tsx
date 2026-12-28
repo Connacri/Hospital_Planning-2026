@@ -55,7 +55,6 @@ interface QuickActionsFloatingMenuProps {
   isModificatif?: boolean;
   onToggleModificatif?: () => void;
   onOpenModificatifModal?: () => void;
-  onLoadOctoberPreset?: () => void;
   onOpenCreateMonthModal?: () => void;
   onOpenMonthHistory?: () => void;
   onDirectPdfDownload?: () => void;
@@ -93,7 +92,6 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
   isModificatif = false,
   onToggleModificatif,
   onOpenModificatifModal,
-  onLoadOctoberPreset,
   onOpenCreateMonthModal,
   onOpenMonthHistory,
   onDirectPdfDownload,
@@ -565,24 +563,13 @@ export const QuickActionsFloatingMenu: React.FC<QuickActionsFloatingMenuProps> =
             </div>
 
             {/* MONTH / PDF PRESETS */}
-            {(onLoadOctoberPreset || onCreateNextMonth || onOpenMonthHistory || onOpenCreateMonthModal) && (
+            {(onCreateNextMonth || onOpenMonthHistory || onOpenCreateMonthModal) && (
               <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
                 <div className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider flex items-center justify-between">
                   <span>Mois &amp; Continuité</span>
                   <span className="text-[9px] text-sky-400 font-mono">Roulement Continu</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {onLoadOctoberPreset && (
-                    <button
-                      type="button"
-                      onClick={onLoadOctoberPreset}
-                      className="px-2 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 rounded-lg text-[10.5px] font-bold text-left truncate transition-colors flex items-center justify-between"
-                      title="Recharger le modèle officiel d'Octobre 2026 (Base)"
-                    >
-                      <span className="truncate">🍁 Octobre 2026</span>
-                      <span className="text-[9px] bg-indigo-500/30 text-indigo-300 px-1 py-0.2 rounded font-mono shrink-0 ml-1">Base</span>
-                    </button>
-                  )}
                   {onCreateNextMonth && (
                     <button
                       type="button"
